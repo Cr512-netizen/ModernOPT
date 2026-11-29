@@ -64,6 +64,12 @@ configs keep their history/sharpness values; new installs get 0.70/50. `msr2.pac
 tells MSR2 that the Iris pack's TAA owns sub-pixel jitter. If TAA is disabled in the pack, turn it
 off so MSR2 adds its own R2 jitter instead.
 
+**0.8.2 Quality 67 % preset:** uses the same 1.5x per-axis ratio as FSR 2 Quality and sets MSR2,
+Lanczos-2, history weight 0.60 and RCAS 60. At 1920x1080 this renders 1286x724. Measured in the
+same run: 171 FPS, SSIM 0.724, MAE 0.0375, sharpness ratio 0.944, overshoot 0.119; FSR 1 at 67 %
+is 178 FPS, SSIM 0.704, sharpness 0.892. The 67 % preset is for quality-first use; the 50 %
+Performance path remains above FSR 1 at 200 FPS.
+
 **Whole-window note (0.8.0+):** with an Iris shader pack, whole-window uses two layers. The world
 (including the hand and the pack composite) renders into a small world target and keeps the **full
 MSR2 temporal path**; HUD/chat/menus render into a separate transparent UI target at the same

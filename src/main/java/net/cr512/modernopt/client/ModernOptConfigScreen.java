@@ -168,6 +168,24 @@ public class ModernOptConfigScreen extends Screen {
                 .bounds(0, 0, COLUMN_WIDTH, 20)
                 .build());
 
+        addLeft(Button.builder(Component.translatable("modernopt.option.qualityPreset"), button -> {
+                    // FSR 2 Quality uses a 1.5x per-axis upscale. At 67% the internal frame is
+                    // 1286x724 for a 1920x1080 window; the extra detail is what closes the gap to
+                    // the 50% Performance path.
+                    ModernOptConfig.RENDER_SCALE_PERCENT.set(67);
+                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
+                    ModernOptConfig.MSR2_LANCZOS.set(true);
+                    ModernOptConfig.MSR2_LANCZOS3.set(false);
+                    ModernOptConfig.MSR2_PACK_TAA.set(true);
+                    ModernOptConfig.MSR2_HISTORY_WEIGHT.set(0.60);
+                    ModernOptConfig.MSR2_SHARPNESS.set(60);
+                    ModernOptConfig.MSR2_DYNAMIC_RES.set(false);
+                    ModernOptSettings.refresh();
+                    this.rebuildWidgets();
+                })
+                .bounds(0, 0, COLUMN_WIDTH, 20)
+                .build());
+
         addLeft(new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.hudScale"), 50, 100,
                 ModernOptSettings.hudScalePercent(),

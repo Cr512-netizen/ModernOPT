@@ -10,6 +10,7 @@
   "modernopt.option.dynamicMovingResolution": "Dynamic resolution while moving",
   "modernopt.option.upscaler": "Upscaler",
   "modernopt.option.temporalPreset": "Temporal 42% preset (experimental)",
+  "modernopt.option.qualityPreset": "Quality 67% preset (FSR 2 Quality ratio)",
   "modernopt.option.hudScale": "HUD resolution",
   "modernopt.option.scaleWholeWindow": "Whole-window",
   "modernopt.option.shadowMapResolution": "Shadow map resolution",

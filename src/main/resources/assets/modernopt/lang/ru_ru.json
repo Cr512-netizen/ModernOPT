@@ -10,6 +10,7 @@
   "modernopt.option.dynamicMovingResolution": "Динамическое разрешение при движении",
   "modernopt.option.upscaler": "Апскейлер",
   "modernopt.option.temporalPreset": "Пресет Temporal 42%",
+  "modernopt.option.qualityPreset": "Пресет качества 67 % (FSR 2 Quality)",
   "modernopt.option.hudScale": "Разрешение интерфейса",
   "modernopt.option.scaleWholeWindow": "Всё окно",
   "modernopt.option.shadowMapResolution": "Разрешение карты теней",
