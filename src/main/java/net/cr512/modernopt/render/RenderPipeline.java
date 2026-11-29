@@ -2034,7 +2034,9 @@ public final class RenderPipeline {
     private static void resetHistory() {
         historyValid = false;
         poseCaptured = false;
-        jitterIndex = 0;
+        // Audit-only phase offset: lets a benchmark average several R2 phases instead of
+        // letting one screenshot's phase dominate the SSIM.
+        jitterIndex = Integer.getInteger("modernopt.bench.jitterPhase", 0) & 63;
     }
 
     /** Drops every temporal history so the next frame starts from an unaccumulated image. */

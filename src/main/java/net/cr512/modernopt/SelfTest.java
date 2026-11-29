@@ -68,6 +68,8 @@ public final class SelfTest {
     private static float benchPitch = Float.NaN;
     /** Benchmark-only constant yaw rotation, in degrees per tick ({@code 0} keeps the view). */
     private static float benchPanDegreesPerTick;
+    /** Ticks to hold the final pan angle before the end screenshot; keeps poses comparable. */
+    private static int benchPanHoldTicks;
     /** Benchmark-only forward walk, in blocks per tick ({@code 0} keeps the player still). */
     private static double benchWalkBlocksPerTick;
     private static boolean worldLogged;
@@ -223,7 +225,9 @@ public final class SelfTest {
         }
         smallWindowTicks = 0;
 
-        if (benchPanDegreesPerTick != 0.0F) {
+        boolean holdPan = benchPanHoldTicks > 0
+                && stateTicks + 1 >= STATE_TICKS - benchPanHoldTicks;
+        if (benchPanDegreesPerTick != 0.0F && !holdPan) {
             minecraft.player.setYRot(minecraft.player.getYRot() + benchPanDegreesPerTick);
         }
         if (benchWalkBlocksPerTick != 0.0) {
@@ -510,6 +514,11 @@ public final class SelfTest {
     /** Saves a benchmark screenshot for visual inspection (two per state: start and end). */
     private static void saveScreenshot(Minecraft minecraft, String stateName, String phase) {
         try {
+            if (phase.equals("end") && minecraft.player != null) {
+                ModernOPT.LOG.info("[BENCH] end pose {} yaw={} prevYaw={} pitch={} prevPitch={}",
+                        stateName, minecraft.player.getYRot(), minecraft.player.yRotO,
+                        minecraft.player.getXRot(), minecraft.player.xRotO);
+            }
             java.nio.file.Path dir = minecraft.gameDirectory.toPath().resolve("screenshots");
             java.nio.file.Files.createDirectories(dir);
             com.mojang.blaze3d.pipeline.RenderTarget target = minecraft.getMainRenderTarget();
@@ -1131,6 +1140,13 @@ public final class SelfTest {
             Minecraft.getInstance().player.setYRot(90.0F);
             Minecraft.getInstance().player.setXRot(0.0F);
         }
+        int panHoldIndex = name.indexOf("!panhold");
+        if (panHoldIndex >= 0) {
+            int hold = digits(name.substring(panHoldIndex + 8));
+            benchPanHoldTicks = hold > 0 ? hold : 2;
+        } else {
+            benchPanHoldTicks = 0;
+        }
         int walkIndex = name.indexOf("!walk");
         if (walkIndex >= 0) {
             int speed = digits(name.substring(walkIndex + 5));
@@ -1215,6 +1231,15 @@ public final class SelfTest {
             if (weight >= 50 && weight <= 95) {
                 ModernOptConfig.MSR2_HISTORY_WEIGHT.set(weight / 100.0);
             }
+        }
+        // Audit-only R2 phase offset: sample several jitter phases and average their SSIM,
+        // because a single screenshot is sensitive to which sub-pixel phase it lands on.
+        int phaseIndex = name.indexOf("!phase");
+        if (phaseIndex >= 0) {
+            System.setProperty("modernopt.bench.jitterPhase",
+                    String.valueOf(digits(name.substring(phaseIndex + 6)) & 63));
+        } else {
+            System.clearProperty("modernopt.bench.jitterPhase");
         }
         swapOnPairDone = false;
         boolean wasMob = benchMob;
