@@ -53,7 +53,18 @@ pack's output and upscales it. MSAA is also forced off in MSR mode and that is l
 per-entity screen-space motion vectors for moving entities, with an output-resolution history and
 an RCAS sharpen pass.
 
-**Whole-window note (0.8.0):** with an Iris shader pack, whole-window uses two layers. The world
+**0.8.1 quality path:** the current frame is now reconstructed at output resolution with the same
+Lanczos shader FSR 1 uses, before the temporal accumulation pass. With an Iris pack, the pack's TAA
+owns sub-pixel jitter; MSR2 no longer adds a second R2 jitter on top. New defaults are history
+weight 0.70 and RCAS 50. In the same-run 50 % comparison this moved MSR2 from below FSR 1 to above
+it: SSIM 0.702 vs 0.683, sharpness ratio 0.836 vs 0.813, overshoot 0.116 vs 0.127, at 200 vs
+207 FPS. Tuned states reach about 0.73 SSIM and 0.845 sharpness. This is a static-scene result;
+motion validation is ongoing, and a full FSR 2-style temporal rewrite remains future work. Existing
+configs keep their history/sharpness values; new installs get 0.70/50. With an Iris pack MSR2
+assumes the pack provides TAA; if TAA is disabled in the pack, MSR2 no longer adds its own jitter,
+so use a TAA-enabled pack or FSR 1 for that setup.
+
+**Whole-window note (0.8.0+):** with an Iris shader pack, whole-window uses two layers. The world
 (including the hand and the pack composite) renders into a small world target and keeps the **full
 MSR2 temporal path**; HUD/chat/menus render into a separate transparent UI target at the same
 internal size. At the end of the frame MSR2 upscales the world to native resolution and the UI is
@@ -71,9 +82,12 @@ Key properties:
   offscreen pipeline is bypassed and the frame is native. Neither path accumulates history.
 - FXAA is not applied on the MSR2 path; RCAS is the only post filter. Use FSR 1 or MSR if FXAA is
   required.
-- MSR2 applies an R2 sub-pixel jitter and samples the history on the unjittered output grid, so
-  accumulated samples do not drift by the difference between jitter phases. History that moves more
-  than 15 % of the screen in one frame is rejected.
+- Without a shader pack MSR2 applies an R2 sub-pixel jitter and samples the history on the
+  unjittered output grid, so accumulated samples do not drift by the difference between jitter
+  phases. With an Iris pack the pack's TAA owns jitter and MSR2 starts from a stable, unjittered
+  current frame; adding a second jitter made both stages compensate the same offset and cost
+  visible static sharpness. History that moves more than 15 % of the screen in one frame is
+  rejected.
 - **Per-entity motion vectors** are collected during the world pass: the projection of each
   entity's bounding box and screen centre is recorded, and a source-resolution RGBA16F target
   stores `previousUv - currentUv` plus a coverage mask. The temporal shader uses the entity vector
@@ -83,16 +97,15 @@ Key properties:
   texel with a depth check, so the outermost silhouette sample of a moving entity does not fall
   back to the camera vector. Small items, arrows, XP orbs and particles are deliberately left to
   the reactive mask instead of applying a box-sized velocity to the ground behind them.
-- The low-resolution current frame is reconstructed with **Lanczos-2** when the shared Lanczos
-  toggle is on (the default), or with **EASU** when it is off. The EASU prepass shifts its source
-  sampling by the frame's sub-pixel jitter, so its output is already aligned to the unjittered
-  history grid. FSR 1 and MSR use the same toggle in their spatial pass; Bilinear, Nearest and
-  Soft keep their own kernels. Luma uses the signed Lanczos kernel and chroma uses a bilinear
-  fetch, which removes coloured fringes on high-contrast edges. The kernel weights come from a
-  129-phase polyphase table in a small R32F texture, shared by the compute and spatial paths.
-  Lanczos-3 adds depth guidance: taps from a different surface are rejected at silhouettes, and a
-  cheap four-neighbour depth check skips the per-tap weights on flat terrain. Lanczos-2 skips
-  those fetches and keeps its frame cost close to the previous release.
+- The current frame is reconstructed at **output resolution** with the shared Lanczos shader
+  FSR 1 uses when the Lanczos toggle is on (the default), or with **EASU** when it is off. The
+  temporal compute pass then consumes that image; it no longer runs a second, table-based Lanczos
+  kernel of its own. This keeps MSR2's spatial base identical to FSR 1 and was the largest quality
+  win in 0.8.1. Luma uses the signed Lanczos kernel and chroma uses a bilinear fetch, which removes
+  coloured fringes on high-contrast edges. Lanczos-3 adds depth guidance: taps from a different
+  surface are rejected at silhouettes, and a cheap four-neighbour depth check skips the per-tap
+  weights on flat terrain. The jittered variant of the pass shifts its source sampling by the
+  frame's sub-pixel jitter, so its output is aligned to the unjittered history grid.
 - **History rectification**: the history colour is reconstructed from the four texels of the
   reprojection footprint and each tap is weighted by its depth agreement with the current
   surface. This keeps a foreground/background bilinear blend from passing the depth test as a

@@ -1091,6 +1091,9 @@ public final class SelfTest {
         } else if (name.contains("!wwo")) {
             ModernOptConfig.SCALE_WHOLE_WINDOW.set(false);
         }
+        // Audit-only switch: bypass the temporal history and output the reconstructed current
+        // frame. Separates spatial-reconstruction quality from the history blend.
+        System.setProperty("modernopt.bench.noHistory", name.contains("!nohist") ? "true" : "false");
         // Without either suffix the configured value is left alone, so a whole-window run can be
         // described once in the config and used for every state.
         ModernOptConfig.MSR2_LANCZOS.set(!name.contains("!nolanczos"));

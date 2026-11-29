@@ -34,9 +34,9 @@ public final class ModernOptSettings {
     private static volatile boolean msr2MotionVectors = true;
     private static volatile double msr2VarianceScale = 2.0;
     private static volatile boolean msr2EdgeAware = true;
-    private static volatile int msr2Sharpness = 30;
+    private static volatile int msr2Sharpness = 50;
     private static volatile double msr2DepthThreshold = 0.02;
-    private static volatile double msr2HistoryWeight = 0.85;
+    private static volatile double msr2HistoryWeight = 0.70;
 
     // DRS settings
     private static volatile boolean msr2DynamicRes = true;

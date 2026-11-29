@@ -13,6 +13,10 @@ uniform sampler2D DepthSampler;
 uniform vec2 InputSize;
 uniform vec4 Params;
 uniform float DepthValid;
+// Sub-pixel offset of the frame being reconstructed, in NDC. The spatial FSR 1 path passes
+// zero; MSR2's output-resolution prepass passes its R2 jitter so the current frame is
+// de-jittered exactly once, before temporal accumulation.
+uniform vec2 Jitter;
 
 in vec2 texCoord;
 out vec4 fragColor;
@@ -48,7 +52,8 @@ vec2 sampleBilinearChroma(vec2 uv) {
 
 void main() {
     float radius = max(Params.x, 2.0);
-    vec2 source = texCoord * InputSize - 0.5;
+    vec2 sourceUv = texCoord + Jitter * 0.5;
+    vec2 source = sourceUv * InputSize - 0.5;
     vec2 base = floor(source);
     vec2 fraction = source - base;
     ivec2 sourceSize = ivec2(InputSize);
@@ -61,7 +66,7 @@ void main() {
         weightsY[i] = lanczosWeight(float(i - 2) - fraction.y, radius);
     }
 
-    float centerDepth = texture(DepthSampler, texCoord).r;
+    float centerDepth = texture(DepthSampler, sourceUv).r;
     float depthTolerance = max(0.0025, centerDepth * 0.02);
     // Depth guidance is a quality option for the wider Lanczos-3 kernel. Lanczos-2 is the
     // balanced/default path and skips the extra depth fetches entirely.
@@ -127,7 +132,7 @@ void main() {
         float lumaContrast = max(lumaMax - lumaMin, 1.0e-4);
         float budget = min(0.010, max(0.0015, lumaContrast * 0.04));
         luma = lumaClamped + clamp(luma - lumaClamped, -budget, budget);
-        result = yCoCgToRgb(vec3(luma, sampleBilinearChroma(texCoord)));
+        result = yCoCgToRgb(vec3(luma, sampleBilinearChroma(sourceUv)));
     }
     fragColor = vec4(max(result, vec3(0.0)), 1.0);
 }

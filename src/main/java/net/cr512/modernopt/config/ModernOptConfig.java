@@ -155,11 +155,12 @@ public final class ModernOptConfig {
                 .define("edgeAware", true);
         MSR2_SHARPNESS = b.comment("MSR2 temporal sharpening strength (RCAS), 0 = off, 100 = strong.",
                         "The spatial fallback uses a CAS kernel instead.")
-                .defineInRange("sharpness", 30, 0, 100);
+                .defineInRange("sharpness", 50, 0, 100);
         MSR2_DEPTH_THRESHOLD = b.comment("Depth difference threshold for temporal disocclusion detection.")
                 .defineInRange("depthThreshold", 0.02, 0.005, 0.1);
-        MSR2_HISTORY_WEIGHT = b.comment("Base history blend weight for temporal accumulation (0.0-1.0).")
-                .defineInRange("historyWeight", 0.85, 0.5, 0.95);
+        MSR2_HISTORY_WEIGHT = b.comment("Base history blend weight for temporal accumulation (0.0-1.0).",
+                        "Lower values keep more current-frame detail; higher values are steadier.")
+                .defineInRange("historyWeight", 0.70, 0.5, 0.95);
         b.pop();
 
         b.comment("Dynamic Resolution Scaling (DRS) - auto-adjusts render scale based on FPS.").push("dynamicResolution");

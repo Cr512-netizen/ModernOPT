@@ -216,6 +216,20 @@ public final class ShaderLibrary {
                                    int sourceWidth, int sourceHeight,
                                    int outputWidth, int outputHeight,
                                    float radius, boolean depthValid) {
+        drawLanczos(shader, source, depth, sourceWidth, sourceHeight, outputWidth, outputHeight,
+                radius, depthValid, 0.0F, 0.0F);
+    }
+
+    /**
+     * Jittered variant used by MSR2's output-resolution current-frame prepass: the spatial
+     * Lanczos pass de-jitters the current low-resolution frame once before temporal history
+     * sees it. Passing zero is identical to the ordinary spatial FSR 1 path.
+     */
+    public static void drawLanczos(ShaderInstance shader, int source, int depth,
+                                   int sourceWidth, int sourceHeight,
+                                   int outputWidth, int outputHeight,
+                                   float radius, boolean depthValid,
+                                   float jitterX, float jitterY) {
         RenderSystem.assertOnRenderThread();
 
         shader.setSampler("InputSampler", source);
@@ -231,6 +245,10 @@ public final class ShaderLibrary {
         Uniform depthValidUniform = shader.getUniform("DepthValid");
         if (depthValidUniform != null) {
             depthValidUniform.set(depth != 0 && depthValid ? 1.0F : 0.0F);
+        }
+        Uniform jitterUniform = shader.getUniform("Jitter");
+        if (jitterUniform != null) {
+            jitterUniform.set(jitterX, jitterY);
         }
 
         shader.apply();

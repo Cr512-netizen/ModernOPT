@@ -963,10 +963,12 @@ public final class RenderPipeline {
             return projection;
         }
 
-        if (irisThisFrame && !msr2ThisFrame) {
-            // MSR + Iris: the pack may already run its own temporal AA, so do not add a second
-            // jitter. MSR2 keeps its R2 jitter because the output-resolution temporal pass is
-            // the one that resolves it; the pack's TAA runs before that pass.
+        if (irisThisFrame) {
+            // With an Iris pack the pack's own temporal AA already resolves sub-pixel detail.
+            // Adding MSR (or MSR2) jitter on top makes both stages compensate the same offset and
+            // costs a measurable amount of static sharpness. Let the pack own jitter; MSR2 keeps
+            // its temporal history and motion-vector reprojection, but starts from a stable,
+            // unjittered current frame. Packs without TAA should use a pack with TAA for MSR2.
             jitterX = 0.0F;
             jitterY = 0.0F;
             poseCaptured = true;
@@ -2998,6 +3000,28 @@ public final class RenderPipeline {
             currentColorHeight = outHeight;
         }
 
+        // Reconstruct the current low-resolution frame at output resolution with the same Lanczos
+        // shader the spatial FSR 1 path uses, then let the temporal compute consume that image.
+        // This keeps MSR2's spatial base identical to the proven FSR 1 quality path; the compute
+        // pass only has to do temporal accumulation, not a second, table-based Lanczos kernel.
+        if (temporalWorthIt && useLanczos) {
+            ensureMSR2CurrentColor(outWidth, outHeight);
+            ShaderLibrary.beginPassState();
+            try {
+                msr2CurrentColor.bindWrite(true);
+                float radius = ModernOptSettings.msr2Lanczos3() ? 3.0F : 2.0F;
+                ShaderLibrary.drawLanczos(library.lanczos, sourceTexture, depthTexture,
+                        sourceWidth, sourceHeight, outWidth, outHeight, radius, true,
+                        jitterX, jitterY);
+            } finally {
+                ShaderLibrary.endPassState();
+            }
+            currentColorTexture = msr2CurrentColor.getColorTextureId();
+            currentColorWidth = outWidth;
+            currentColorHeight = outHeight;
+            useLanczos = false;
+        }
+
         if (temporalWorthIt) {
             int motionTexture = 0;
             if (ModernOptSettings.msr2MotionVectors() && motionVectors != null) {
@@ -3112,7 +3136,11 @@ public final class RenderPipeline {
             compute.setInt("LanczosRadius", ModernOptSettings.msr2Lanczos3() ? 3 : 2);
             compute.setFloat("VarianceScale", (float) cachedMsrVarianceScale);
             compute.setFloat("DepthThreshold", (float) cachedMsrDepthThreshold);
-            compute.setFloat("HistoryWeight", (float) cachedMsrHistoryWeight);
+            // Audit-only zero-history run: the temporal pass then outputs the reconstructed
+            // current frame, which isolates spatial quality from the history blend.
+            float historyWeight = Boolean.getBoolean("modernopt.bench.noHistory")
+                    ? 0.0F : (float) cachedMsrHistoryWeight;
+            compute.setFloat("HistoryWeight", historyWeight);
 
             tempVec3.set((float) (currentCameraX - previousCameraX),
                     (float) (currentCameraY - previousCameraY),
