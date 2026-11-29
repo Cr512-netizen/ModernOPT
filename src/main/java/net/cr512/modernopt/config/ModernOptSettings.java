@@ -32,6 +32,7 @@ public final class ModernOptSettings {
     private static volatile boolean msr2Lanczos = true;
     private static volatile boolean msr2Lanczos3 = false;
     private static volatile boolean msr2MotionVectors = true;
+    private static volatile boolean msr2PackTaa = true;
     private static volatile double msr2VarianceScale = 2.0;
     private static volatile boolean msr2EdgeAware = true;
     private static volatile int msr2Sharpness = 50;
@@ -75,6 +76,7 @@ public final class ModernOptSettings {
         msr2Lanczos = ModernOptConfig.MSR2_LANCZOS.get();
         msr2Lanczos3 = ModernOptConfig.MSR2_LANCZOS3.get();
         msr2MotionVectors = ModernOptConfig.MSR2_MOTION_VECTORS.get();
+        msr2PackTaa = ModernOptConfig.MSR2_PACK_TAA.get();
         msr2VarianceScale = ModernOptConfig.MSR2_VARIANCE_SCALE.get();
         msr2EdgeAware = ModernOptConfig.MSR2_EDGE_AWARE.get();
         msr2Sharpness = ModernOptConfig.MSR2_SHARPNESS.get();
@@ -182,6 +184,11 @@ public final class ModernOptSettings {
 
     public static boolean msr2MotionVectors() {
         return msr2MotionVectors;
+    }
+
+    /** True when the Iris pack's TAA owns sub-pixel jitter and MSR2 must not add R2 on top. */
+    public static boolean msr2PackTaa() {
+        return msr2PackTaa;
     }
 
     public static double msr2VarianceScale() {

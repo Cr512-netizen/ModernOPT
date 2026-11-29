@@ -38,6 +38,7 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.BooleanValue MSR2_LANCZOS;
     public static final ModConfigSpec.BooleanValue MSR2_LANCZOS3;
     public static final ModConfigSpec.BooleanValue MSR2_MOTION_VECTORS;
+    public static final ModConfigSpec.BooleanValue MSR2_PACK_TAA;
     public static final ModConfigSpec.DoubleValue MSR2_VARIANCE_SCALE;
     public static final ModConfigSpec.BooleanValue MSR2_EDGE_AWARE;
     public static final ModConfigSpec.IntValue MSR2_SHARPNESS;
@@ -145,6 +146,11 @@ public final class ModernOptConfig {
                         "the rest of the scene still uses the camera reconstruction. Disable to compare",
                         "with the camera-only path; the image may be slightly softer at entity edges.")
                 .define("motionVectors", true);
+        MSR2_PACK_TAA = b.comment(
+                        "Assume the Iris shader pack runs TAA and let it own sub-pixel jitter.",
+                        "On: MSR2 does not add its own R2 jitter with an Iris pack (recommended for",
+                        "TAA packs). Off: MSR2 adds its own jitter; use when TAA is disabled in the pack.")
+                .define("packTaa", true);
         MSR2_VARIANCE_SCALE = b.comment(
                 "Variance clipping threshold multiplier. Higher = wider acceptance box = more history",
                 "and less flicker, but more ghosting. Both the Lanczos and EASU temporal paths use a",

@@ -242,6 +242,14 @@ public class ModernOptConfigScreen extends Screen {
                             ModernOptSettings.refresh();
                         }));
 
+        addRight(CycleButton.onOffBuilder(ModernOptSettings.msr2PackTaa())
+                .create(0, 0, COLUMN_WIDTH, 20,
+                        Component.translatable("modernopt.option.msrPackTaa"),
+                        (button, value) -> {
+                            ModernOptConfig.MSR2_PACK_TAA.set(value);
+                            ModernOptSettings.refresh();
+                        }));
+
         addRight(new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.msrVarianceScale"), 5, 40,
                 (int) (ModernOptSettings.msr2VarianceScale() * 10),

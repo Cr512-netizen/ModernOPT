@@ -60,9 +60,9 @@ weight 0.70 and RCAS 50. In the same-run 50 % comparison this moved MSR2 from be
 it: SSIM 0.702 vs 0.683, sharpness ratio 0.836 vs 0.813, overshoot 0.116 vs 0.127, at 200 vs
 207 FPS. Tuned states reach about 0.73 SSIM and 0.845 sharpness. This is a static-scene result;
 motion validation is ongoing, and a full FSR 2-style temporal rewrite remains future work. Existing
-configs keep their history/sharpness values; new installs get 0.70/50. With an Iris pack MSR2
-assumes the pack provides TAA; if TAA is disabled in the pack, MSR2 no longer adds its own jitter,
-so use a TAA-enabled pack or FSR 1 for that setup.
+configs keep their history/sharpness values; new installs get 0.70/50. `msr2.packTaa` (default on)
+tells MSR2 that the Iris pack's TAA owns sub-pixel jitter. If TAA is disabled in the pack, turn it
+off so MSR2 adds its own R2 jitter instead.
 
 **Whole-window note (0.8.0+):** with an Iris shader pack, whole-window uses two layers. The world
 (including the hand and the pack composite) renders into a small world target and keeps the **full

@@ -71,6 +71,7 @@ State suffixes used by the harness:
 | `!fxaa` | Audit switch: enables FXAA for the state. |
 | `!drs` | Audit switch: enables MSR2 dynamic resolution for the state. |
 | `!nohist` | Audit switch: forces MSR2's history blend to zero and outputs the reconstructed current frame. Isolates spatial reconstruction from temporal history. |
+| `!nopacktaa` | Audit switch: tells MSR2 the Iris pack has no TAA, so MSR2 supplies its own R2 jitter. `!packtaa` restores the default. |
 | `!lanczos3` | Uses the wider Lanczos-3 kernel for FSR 1, MSR and MSR2. |
 | `!nolanczos` | Disables Lanczos for FSR 1/MSR and inside MSR2. |
 

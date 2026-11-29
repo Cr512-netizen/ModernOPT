@@ -963,12 +963,11 @@ public final class RenderPipeline {
             return projection;
         }
 
-        if (irisThisFrame) {
-            // With an Iris pack the pack's own temporal AA already resolves sub-pixel detail.
-            // Adding MSR (or MSR2) jitter on top makes both stages compensate the same offset and
-            // costs a measurable amount of static sharpness. Let the pack own jitter; MSR2 keeps
-            // its temporal history and motion-vector reprojection, but starts from a stable,
-            // unjittered current frame. Packs without TAA should use a pack with TAA for MSR2.
+        if (irisThisFrame && (!msr2ThisFrame || ModernOptSettings.msr2PackTaa())) {
+            // The pack's temporal AA already resolves sub-pixel detail. Adding MSR (or MSR2)
+            // jitter on top makes both stages compensate the same offset and costs static
+            // sharpness. MSR always lets the pack own jitter; MSR2 does the same unless the user
+            // says the pack has TAA disabled, in which case MSR2 supplies the only jitter.
             jitterX = 0.0F;
             jitterY = 0.0F;
             poseCaptured = true;

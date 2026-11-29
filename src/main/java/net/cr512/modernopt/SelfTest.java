@@ -1094,6 +1094,12 @@ public final class SelfTest {
         // Audit-only switch: bypass the temporal history and output the reconstructed current
         // frame. Separates spatial-reconstruction quality from the history blend.
         System.setProperty("modernopt.bench.noHistory", name.contains("!nohist") ? "true" : "false");
+        // Audit-only switch: tell MSR2 that the Iris pack has no TAA, so it supplies jitter.
+        if (name.contains("!nopacktaa")) {
+            ModernOptConfig.MSR2_PACK_TAA.set(false);
+        } else if (name.contains("!packtaa")) {
+            ModernOptConfig.MSR2_PACK_TAA.set(true);
+        }
         // Without either suffix the configured value is left alone, so a whole-window run can be
         // described once in the config and used for every state.
         ModernOptConfig.MSR2_LANCZOS.set(!name.contains("!nolanczos"));
