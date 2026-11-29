@@ -1100,6 +1100,10 @@ public final class SelfTest {
         } else if (name.contains("!packtaa")) {
             ModernOptConfig.MSR2_PACK_TAA.set(true);
         }
+        // Audit-only switch: freeze the R2 sequence at one known sub-pixel offset. Temporal
+        // history then sees no jitter-driven variation between frames.
+        System.setProperty("modernopt.bench.fixedJitter",
+                name.contains("!fixedjitter") ? "true" : "false");
         // Without either suffix the configured value is left alone, so a whole-window run can be
         // described once in the config and used for every state.
         ModernOptConfig.MSR2_LANCZOS.set(!name.contains("!nolanczos"));
@@ -1236,9 +1240,9 @@ public final class SelfTest {
         if (name.contains("!reload")) {
             RenderPipeline.reloadShaders();
         }
-        if (name.contains("!conv") || name.contains("!pan") || name.contains("!walk")) {
-            RenderPipeline.resetTemporalHistory();
-        }
+        // Every state starts with clean temporal history. Jitter phase, kernel and RCAS changes
+        // between states must not carry the previous state's accumulated image into the next one.
+        RenderPipeline.resetTemporalHistory();
     }
 
     private static void configure(int percent, UpscalerType upscaler) {

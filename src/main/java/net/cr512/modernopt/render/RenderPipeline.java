@@ -974,10 +974,19 @@ public final class RenderPipeline {
             return projection;
         }
 
-        int index = jitterIndex;
-        jitterIndex = (jitterIndex + 1) & 63; // 64-sample R2 sequence
-        float offsetX = R2_JITTER[index][0];
-        float offsetY = R2_JITTER[index][1];
+        float offsetX;
+        float offsetY;
+        if (Boolean.getBoolean("modernopt.bench.fixedJitter")) {
+            // Audit-only: one known diagonal sub-pixel offset, repeated every frame. This
+            // separates the spatial cost of jitter from the temporal variation it creates.
+            offsetX = 0.25F;
+            offsetY = -0.25F;
+        } else {
+            int index = jitterIndex;
+            jitterIndex = (jitterIndex + 1) & 63; // 64-sample R2 sequence
+            offsetX = R2_JITTER[index][0];
+            offsetY = R2_JITTER[index][1];
+        }
         jitterX = 2.0F * offsetX / source.width;
         jitterY = 2.0F * offsetY / source.height;
 
