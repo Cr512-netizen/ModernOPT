@@ -1118,6 +1118,9 @@ public final class SelfTest {
         ModernOptConfig.MSR2_LANCZOS.set(!name.contains("!nolanczos"));
         ModernOptConfig.MSR2_LANCZOS3.set(name.contains("!lanczos3"));
         ModernOptConfig.MSR2_MOTION_VECTORS.set(!name.contains("!nomv"));
+        // A benchmark interval must be deterministic. Only states that explicitly ask for the
+        // FPS-driven mode may use it; ordinary !shadowN states stay on the manual value.
+        ModernOptConfig.SHADOW_DYNAMIC_SKIP.set(name.contains("!dynamicshadow"));
         int shadowIndex = name.indexOf("!shadow");
         if (shadowIndex >= 0) {
             double shadowInterval = decimal(name.substring(shadowIndex + 7));

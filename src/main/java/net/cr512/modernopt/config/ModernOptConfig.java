@@ -30,6 +30,8 @@ public final class ModernOptConfig {
     // Shader pack shadow map
     public static final ModConfigSpec.IntValue SHADOW_MAP_RESOLUTION;
     public static final ModConfigSpec.DoubleValue SHADOW_UPDATE_INTERVAL;
+    public static final ModConfigSpec.BooleanValue SHADOW_DYNAMIC_SKIP;
+    public static final ModConfigSpec.IntValue SHADOW_TARGET_UPDATES;
     public static final ModConfigSpec.IntValue HUD_SCALE_PERCENT;
     public static final ModConfigSpec.BooleanValue SCALE_WHOLE_WINDOW;
 
@@ -107,6 +109,17 @@ public final class ModernOptConfig {
                         "and so on. The held matrix is anchored to the drawn frame and translated with",
                         "the camera, so shadows stay attached to the world.")
                 .defineInRange("updateInterval", 2.0, 1.0, 8.0);
+        SHADOW_DYNAMIC_SKIP = b.comment(
+                        "Choose the shadow update interval automatically from the current frame rate.",
+                        "The target below is the desired number of shadow-map rebuilds per second.",
+                        "While this is on, the manual updateInterval slider is ignored.")
+                .define("dynamicSkip", false);
+        SHADOW_TARGET_UPDATES = b.comment(
+                        "Desired shadow-map rebuilds per second when dynamicSkip is on (30-144).",
+                        "The mod computes the skip interval from the measured FPS; the actual rate",
+                        "cannot exceed the frame rate. The effective interval is rounded to 0.25 frames",
+                        "and capped at 20 frames so a very high FPS can still reach the target.")
+                .defineInRange("targetUpdates", 60, 30, 144);
         b.pop();
 
         b.comment("Anti-aliasing.").push("antialiasing");

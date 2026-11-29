@@ -56,7 +56,8 @@ State suffixes used by the harness:
 
 | Suffix | Meaning |
 | --- | --- |
-| `!shadowX` | Average shadow update interval X (1.0-8.0, 0.5 steps, e.g. `!shadow1.5`). Without it the benchmark forces interval 1. |
+| `!shadowX` | Average shadow update interval X (1.0-8.0, 0.5 steps, e.g. `!shadow1.5`). Without it the benchmark forces interval 1 and disables dynamic skip. |
+| `!dynamicshadow` | Keeps the configured FPS-driven shadow interval (`shadows.dynamicSkip` / `targetUpdates`) instead of forcing a manual interval. |
 | `!conv` | Saves frames 1, 10 and 60 and computes convergence/detail metrics. |
 | `!panN` | Rotates the camera N degrees per tick (default 2). |
 | `!panholdN` | Stops panning N ticks before the end screenshot and holds the final angle, so every state ends on the same pose. Use with `!panN`. |

@@ -571,6 +571,7 @@ public final class RenderPipeline {
 
         // Fast settings cache - only refresh when actually changed
         cacheSettings();
+        updateShadowEffectiveInterval();
         // Detection alone does not compile the program: the first switch to MSR2 after launch
         // used to fall through to the spatial fallback until a resource reload. Load it here.
         if (cachedMsrEnabled && computeAvailable && msrComputeProgram == null && !msrComputeFailed) {
@@ -578,13 +579,19 @@ public final class RenderPipeline {
                 loadMsrCompute(resources);
             }
         }
-        double shadowInterval = ModernOptSettings.shadowUpdateInterval();
+        double shadowInterval = shadowEffectiveInterval;
         if (shadowInterval != shadowStatsInterval) {
             shadowStatsInterval = shadowInterval;
             // Interval changes are a policy change: drop the held map and matrices so the next
             // shadow pass is a real draw. This also covers 1 -> 2, where no matrices used to be
             // captured at all and the first held frame could use identity/stale matrices.
             shadowHoldResetTargets();
+            if (Boolean.getBoolean("modernopt.bench")) {
+                ModernOPT.LOG.info("[BENCH][SHADOW] interval={} fps={} target={}/s dynamic={}",
+                        shadowInterval, Minecraft.getInstance().getFps(),
+                        ModernOptSettings.shadowTargetUpdates(),
+                        ModernOptSettings.shadowDynamicSkip());
+            }
         }
         updateMovingResolution(minecraft);
 
@@ -1180,6 +1187,8 @@ public final class RenderPipeline {
     private static int shadowHoldForcedCaster;
     private static int shadowHoldForceReasons;
     private static double shadowStatsInterval = -1.0;
+    /** Cached frames-per-rebuild after applying the FPS-driven mode; stable for one frame. */
+    private static double shadowEffectiveInterval = 1.0;
     private static boolean shadowHoldFboWarned;
     private static boolean shadowClearWindow;
     private static boolean shadowClearWindowLogged;
@@ -1231,13 +1240,40 @@ public final class RenderPipeline {
     }
 
     /**
+     * Resolves the manual interval once per frame, or derives it from the measured FPS when the
+     * dynamic mode is enabled. The result is quantised to 0.25-frame steps: fine enough to hit the
+     * requested updates per second, coarse enough that a one-FPS wobble does not reset the map.
+     */
+    private static void updateShadowEffectiveInterval() {
+        double configured = Math.max(1.0, ModernOptSettings.shadowUpdateInterval());
+        if (!ModernOptSettings.shadowDynamicSkip()) {
+            shadowEffectiveInterval = configured;
+            return;
+        }
+        int fps = Minecraft.getInstance().getFps();
+        if (fps <= 0) {
+            shadowEffectiveInterval = configured;
+            return;
+        }
+        int target = Math.max(1, ModernOptSettings.shadowTargetUpdates());
+        double raw = fps / (double) target;
+        double clamped = Math.max(1.0, Math.min(20.0, raw));
+        shadowEffectiveInterval = Math.round(clamped * 4.0) / 4.0;
+    }
+
+    /** Effective average frames per shadow rebuild, including the FPS-driven mode. */
+    public static double effectiveShadowUpdateInterval() {
+        return shadowEffectiveInterval;
+    }
+
+    /**
      * Fractional update scheduler. Each frame adds one to a carry and rebuilds when the carry
      * reaches the configured average interval; the surplus is kept for the next frame. An
      * interval of 1.5 therefore produces draw, draw, skip, draw, draw, skip. Integer intervals
      * keep their old every-N-frames cadence.
      */
     private static void decideShadowFrame() {
-        double interval = Math.max(1.0, ModernOptSettings.shadowUpdateInterval());
+        double interval = Math.max(1.0, shadowEffectiveInterval);
         boolean forced = !shadowHoldHaveMap || shadowHoldForceDraw || shadowHoldFramebuffer <= 0
                 || net.cr512.modernopt.compat.ShadowClearRegistry.holdDisabled()
                 || interval <= 1.0;
@@ -1303,7 +1339,7 @@ public final class RenderPipeline {
      * gets a fresh map. It also bounds the translation to less than one block.
      */
     public static void shadowHoldCheckCamera(double x, double y, double z) {
-        if (!shadowHoldHaveMap || ModernOptSettings.shadowUpdateInterval() <= 1) {
+        if (!shadowHoldHaveMap || effectiveShadowUpdateInterval() <= 1) {
             return;
         }
         long blockX = (long) Math.floor(x);
@@ -1324,7 +1360,7 @@ public final class RenderPipeline {
 
     /** Any sun/time change since the drawn frame requires a fresh shadow map. */
     public static void shadowHoldCheckWorldTime(long worldTime) {
-        if (!shadowHoldHaveMap || ModernOptSettings.shadowUpdateInterval() <= 1) {
+        if (!shadowHoldHaveMap || effectiveShadowUpdateInterval() <= 1) {
             return;
         }
         if (shadowHoldWorldTime != Long.MIN_VALUE && worldTime != shadowHoldWorldTime) {
@@ -1364,7 +1400,7 @@ public final class RenderPipeline {
             double cameraX, double cameraY, double cameraZ) {
         shadowHoldEntities.clear();
         shadowHoldCasterSum = 0L;
-        if (level == null || ModernOptSettings.shadowUpdateInterval() <= 1
+        if (level == null || effectiveShadowUpdateInterval() <= 1
                 || net.cr512.modernopt.compat.ShadowClearRegistry.holdDisabled()) {
             return;
         }
@@ -1408,7 +1444,7 @@ public final class RenderPipeline {
      */
     public static void shadowHoldCheckEntities(net.minecraft.client.multiplayer.ClientLevel level,
             double cameraX, double cameraY, double cameraZ) {
-        if (level == null || ModernOptSettings.shadowUpdateInterval() <= 1
+        if (level == null || effectiveShadowUpdateInterval() <= 1
                 || net.cr512.modernopt.compat.ShadowClearRegistry.holdDisabled()) {
             return;
         }
@@ -1470,7 +1506,7 @@ public final class RenderPipeline {
         shadowHoldHaveMap = true;
         shadowHoldForceDraw = false;
         shadowHoldDrawnFrames++;
-        if (shadowHoldFramebuffer <= 0 && ModernOptSettings.shadowUpdateInterval() > 1
+        if (shadowHoldFramebuffer <= 0 && effectiveShadowUpdateInterval() > 1
                 && !shadowHoldFboWarned) {
             shadowHoldFboWarned = true;
             ModernOPT.LOG.warn("[ModernOPT] Iris shadow depth FBO id is unavailable; shadow-map "
@@ -1494,7 +1530,7 @@ public final class RenderPipeline {
         int held = shadowHoldSkippedFrames;
         boolean disabled = net.cr512.modernopt.compat.ShadowClearRegistry.holdDisabled();
         double interval = disabled ? 1.0 : (shadowStatsInterval > 0.0
-                ? shadowStatsInterval : ModernOptSettings.shadowUpdateInterval());
+                ? shadowStatsInterval : effectiveShadowUpdateInterval());
         return new ShadowHoldStats(drawn, held, drawn + held, interval,
                 shadowHoldForcedCamera, shadowHoldForcedTime, shadowHoldForcedCaster);
     }

@@ -6,7 +6,6 @@ package net.cr512.modernopt.mixin.iris;
 import net.cr512.modernopt.ModernOPT;
 import net.cr512.modernopt.compat.ShadowClearRegistry;
 import net.cr512.modernopt.compat.ShadowImageRegistry;
-import net.cr512.modernopt.config.ModernOptSettings;
 import net.cr512.modernopt.render.GpuProfiler;
 import net.cr512.modernopt.render.RenderPipeline;
 import net.minecraft.client.Camera;
@@ -70,7 +69,7 @@ public abstract class IrisShadowRendererMixin {
     @Inject(method = "renderShadows", at = @At("HEAD"), cancellable = true, require = 0, remap = false)
     private void modernopt$beginShadowPass(CallbackInfo callbackInfo) {
         ShadowClearRegistry.verifyAfterPipelineLoad();
-        double interval = Math.max(1.0, ModernOptSettings.shadowUpdateInterval());
+        double interval = Math.max(1.0, RenderPipeline.effectiveShadowUpdateInterval());
         boolean holdActive = interval > 1.0 && !ShadowClearRegistry.holdDisabled();
         if (!holdActive) {
             // Every-frame shadows are plain Iris behaviour: no hold and no matrix swizzling.

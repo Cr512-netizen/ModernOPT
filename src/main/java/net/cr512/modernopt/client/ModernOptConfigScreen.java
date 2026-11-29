@@ -393,14 +393,43 @@ public class ModernOptConfigScreen extends Screen {
                 },
                 value -> shadowSizes[value] + " x " + shadowSizes[value]));
 
-        addRight(new IntSlider(0, 0, COLUMN_WIDTH, 20,
+        CycleButton<Boolean> dynamicSkip = CycleButton.onOffBuilder(ModernOptSettings.shadowDynamicSkip())
+                .create(0, 0, COLUMN_WIDTH, 20,
+                        Component.translatable("modernopt.option.shadowDynamicSkip"),
+                        (button, value) -> {
+                            ModernOptConfig.SHADOW_DYNAMIC_SKIP.set(value);
+                            ModernOptSettings.refresh();
+                            this.rebuildWidgets();
+                        });
+        dynamicSkip.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.shadowDynamicSkip.tooltip")));
+        addLeft(dynamicSkip);
+
+        IntSlider targetUpdates = new IntSlider(0, 0, COLUMN_WIDTH, 20,
+                Component.translatable("modernopt.option.shadowTargetUpdates"), 30, 144,
+                ModernOptSettings.shadowTargetUpdates(),
+                value -> {
+                    ModernOptConfig.SHADOW_TARGET_UPDATES.set(value);
+                    ModernOptSettings.refresh();
+                },
+                value -> value + "/s");
+        targetUpdates.active = ModernOptSettings.shadowDynamicSkip();
+        targetUpdates.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.shadowTargetUpdates.tooltip")));
+        addLeft(targetUpdates);
+
+        IntSlider manualInterval = new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.shadowUpdateInterval"), 0, 14,
                 (int) Math.round((ModernOptSettings.shadowUpdateInterval() - 1.0) * 2.0),
                 step -> {
                     ModernOptConfig.SHADOW_UPDATE_INTERVAL.set(1.0 + step * 0.5);
                     ModernOptSettings.refresh();
                 },
-                ModernOptConfigScreen::shadowIntervalLabel));
+                ModernOptConfigScreen::shadowIntervalLabel);
+        manualInterval.active = !ModernOptSettings.shadowDynamicSkip();
+        manualInterval.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.shadowUpdateInterval.tooltip")));
+        addRight(manualInterval);
     }
 
     /** One slider step is half a frame. Integer values are shown without a trailing ".0". */

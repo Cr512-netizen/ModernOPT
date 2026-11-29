@@ -23,6 +23,8 @@ public final class ModernOptSettings {
     private static volatile MsaaLevel msaa = MsaaLevel.OFF;
     private static volatile int shadowMapResolution = 2048;
     private static volatile double shadowUpdateInterval = 2.0;
+    private static volatile boolean shadowDynamicSkip = false;
+    private static volatile int shadowTargetUpdates = 60;
     private static volatile boolean fp16World = false;
     private static volatile int hudScalePercent = 100;
     private static volatile boolean scaleWholeWindow;
@@ -66,6 +68,8 @@ public final class ModernOptSettings {
         fxaa = ModernOptConfig.FXAA.get();
         shadowMapResolution = ModernOptConfig.SHADOW_MAP_RESOLUTION.get();
         shadowUpdateInterval = ModernOptConfig.SHADOW_UPDATE_INTERVAL.get();
+        shadowDynamicSkip = ModernOptConfig.SHADOW_DYNAMIC_SKIP.get();
+        shadowTargetUpdates = ModernOptConfig.SHADOW_TARGET_UPDATES.get();
         fp16World = ModernOptConfig.FP16_WORLD.get();
         hudScalePercent = ModernOptConfig.HUD_SCALE_PERCENT.get();
         scaleWholeWindow = ModernOptConfig.SCALE_WHOLE_WINDOW.get();
@@ -153,6 +157,16 @@ public final class ModernOptSettings {
     /** Average number of frames per shadow rebuild (1 = every frame, 1.5 = two draws then a skip). */
     public static double shadowUpdateInterval() {
         return shadowUpdateInterval;
+    }
+
+    /** Derive the shadow interval from the measured FPS instead of using the manual value. */
+    public static boolean shadowDynamicSkip() {
+        return shadowDynamicSkip;
+    }
+
+    /** Desired shadow-map rebuilds per second when dynamic skip is enabled (30-144). */
+    public static int shadowTargetUpdates() {
+        return shadowTargetUpdates;
     }
     /** Render the pre-upscale image into an RGBA16F buffer instead of RGBA8. */
     public static boolean fp16World() {

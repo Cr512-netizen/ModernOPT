@@ -24,6 +24,8 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | FP16 world target | On / Off | Render the pre-upscale image into RGBA16F (HDR) instead of RGBA8. |
 | Whole-window | On / Off (default on) | Render the world, hand, HUD, chat and menus at the internal resolution, then present the finished frame through the selected upscaler. Off keeps the HUD native and restores MSR2's temporal history path. |
 | Shadow map resolution | 512, 1024, 2048, 4096 | Absolute size of the Iris shader pack's shadow map, independent of the render scale. |
+| Dynamic shadow skip | On / Off (default off) | Derive the shadow update interval from the measured FPS. The manual interval is ignored while on. |
+| Shadow updates target | 30-144 per second (default 60) | Desired shadow-map rebuilds per second; the actual rate cannot exceed the frame rate. |
 | Status overlay | On / Off | FPS, internal resolution, active filter, MSAA level, shadow held ratio and interval. |
 
 Anti-aliasing order is always *world -> SSAA downsample -> reconstruction filter -> FXAA*, so the
@@ -467,6 +469,14 @@ drawn forces an immediate rebuild.
 That is the only extra redraw, so a held sequence keeps a regular N-frame cadence; normal daylight
 motion and moving entities do not insert extra redraws between them. The first-person player is not
 drawn into the shadow map.
+
+`shadows.dynamicSkip` (default off) and `shadows.targetUpdates` (30-144 per second, default 60)
+choose the interval from the measured FPS instead. The mod computes `fps / targetUpdates`, rounds
+to 0.25 frames and clamps the result to 1-20 frames, then feeds it to the same fractional scheduler.
+The actual rate cannot exceed the frame rate: at 60 FPS a 144/s target still updates every frame,
+while a 30/s target at 160 FPS holds the map for about five frames. The manual interval slider is
+ignored while dynamic skip is on. Updates are skipped only for the shadow pass; the held matrix,
+camera and caster checks described above still force an immediate rebuild when they need one.
 
 Iris clears the depth-source framebuffer directly and clears every custom image at the start of
 each level frame, before the shadow pass. The depth clear is suppressed through the level-start
