@@ -78,10 +78,11 @@ public final class ModernOptConfig {
         FSR_RCAS_SHARPNESS = b.comment("FSR 1 / MSR RCAS sharpening, 0 = off, 100 = strong.")
                 .defineInRange("fsrRcasSharpness", 25, 0, 100);
         HUD_SCALE_PERCENT = b.comment(
-                        "Resolution the HUD and other GUI elements are rendered at, as a percentage of the window.",
-                        "100 keeps the interface pixel sharp. Lower values render the HUD at the same reduced",
-                        "resolution as the world and upscale it together with the final image, which saves the",
-                        "fill rate of the whole GUI pass (the text becomes softer).")
+                        "Resolution the HUD and other GUI elements are rendered at in world-only mode,",
+                        "as a percentage of the window. 100 keeps the interface pixel sharp. Lower values",
+                        "render the HUD at a reduced resolution and composite it over the native world",
+                        "output. Ignored while scaleWholeWindow is on: whole-window mode renders the HUD",
+                        "at the internal world resolution.")
                 .defineInRange("hudScalePercent", 100, 50, 100);
         SCALE_WHOLE_WINDOW = b.comment(
                         "Whole-window presentation (default on): the world, hand, HUD, chat and",

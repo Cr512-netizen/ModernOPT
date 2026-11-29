@@ -23,6 +23,7 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | FXAA | On / Off | Post-process edge smoothing on the final native-resolution image. |
 | FP16 world target | On / Off | Render the pre-upscale image into RGBA16F (HDR) instead of RGBA8. |
 | Whole-window | On / Off (default on) | Render the world, hand, HUD, chat and menus at the internal resolution, then present the finished frame through the selected upscaler. Off keeps the HUD native and restores MSR2's temporal history path. |
+| HUD resolution | 50 - 100 % | World-only mode: the HUD is rendered at this percentage of the window; 100 is native. Ignored in whole-window mode, where the HUD follows the internal world resolution. |
 | Shadow map resolution | 512, 1024, 2048, 4096 | Absolute size of the Iris shader pack's shadow map, independent of the render scale. |
 | Dynamic shadow skip | On / Off (default off) | Derive the shadow update interval from the measured FPS. The manual interval is ignored while on. |
 | Shadow updates target | 30-144 per second (default 60) | Desired shadow-map rebuilds per second; the actual rate cannot exceed the frame rate. |
@@ -100,6 +101,10 @@ Key properties:
 - The temporal path runs when the upscale factor is above 1.11x (below about 90 % scale). At
   90-99 % MSR2 uses the spatial MSR shader (edge-aware + CAS); at 100 % with no SSAA the
   offscreen pipeline is bypassed and the frame is native. Neither path accumulates history.
+- Path selection in one line: 100 % + no SSAA = native passthrough; 90-99 % = spatial MSR2;
+  below 90 % = temporal if GL 4.3 compute is available, otherwise the spatial fallback. SSAA
+  takes priority. With whole-window + Iris the world keeps the temporal path and the HUD is a
+  separate layer; without Iris whole-window uses the spatial path.
 - FXAA is not applied on the MSR2 path; RCAS is the only post filter. Use FSR 1 or MSR if FXAA is
   required.
 - Without a shader pack MSR2 applies an R2 sub-pixel jitter and samples the history on the
@@ -377,7 +382,8 @@ resolution; internal pixels, the shadow map and the pack's full-resolution passe
 itself adds hitches, so it is never run during a timing run.
 
 Correctness checks that accompany these numbers: render scale 50-75 % with bilinear, FSR 1 and
-MSR2, correct depth (no holes or LODs over the world), HUD at native resolution, first-person hand
+MSR2, correct depth (no holes or LODs over the world), HUD at native resolution in world-only mode
+and at the internal world resolution in whole-window mode, first-person hand
 and nearby entities in place under an active shader pack, no OpenGL errors on resize or pack
 reload, and a static-camera MSR2 run whose frame-10 to frame-60 MAE is 0.009-0.012. The residual is
 the 15 % current-frame term of the fixed 0.85 history blend, not divergence: it drops from frame 1

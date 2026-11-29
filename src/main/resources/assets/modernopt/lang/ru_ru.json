@@ -15,6 +15,7 @@
   "modernopt.option.jitterPreset.tooltip": "MSR2 сам добавляет R2 jitter. Сначала выключи TAA в шейдерпаке, иначе оба этапа будут джиттерить один кадр.",
   "modernopt.option.hudScale": "Разрешение интерфейса",
   "modernopt.option.scaleWholeWindow": "Всё окно",
+  "modernopt.option.hudScale.tooltip": "Разрешение интерфейса в режиме только мира. 100 оставляет интерфейс нативным; меньшие значения рендерят его в пониженном разрешении. Игнорируется при включённом «Всё окно»: тогда интерфейс идёт в разрешении внутреннего кадра.",
   "modernopt.option.shadowMapResolution": "Разрешение карты теней",
   "modernopt.option.shadowUpdateInterval": "Обновление теней",
   "modernopt.option.shadowDynamicSkip": "Динамический пропуск теней",

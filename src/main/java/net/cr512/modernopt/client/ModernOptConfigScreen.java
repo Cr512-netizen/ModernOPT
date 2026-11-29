@@ -208,14 +208,20 @@ public class ModernOptConfigScreen extends Screen {
                 .bounds(0, 0, COLUMN_WIDTH, 20)
                 .build());
 
-        addLeft(new IntSlider(0, 0, COLUMN_WIDTH, 20,
+        IntSlider hudScale = new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.hudScale"), 50, 100,
                 ModernOptSettings.hudScalePercent(),
                 value -> {
                     ModernOptConfig.HUD_SCALE_PERCENT.set(value);
                     ModernOptSettings.refresh();
                 },
-                value -> value + "%"));
+                value -> value + "%");
+        // Whole-window mode renders the HUD at the internal world resolution; the separate HUD
+        // scale only applies to the world-only layout.
+        hudScale.active = !ModernOptSettings.scaleWholeWindow();
+        hudScale.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.hudScale.tooltip")));
+        addLeft(hudScale);
 
         addLeft(CycleButton.onOffBuilder(ModernOptSettings.dynamicMovingResolution())
                 .create(0, 0, COLUMN_WIDTH, 20,
@@ -230,6 +236,7 @@ public class ModernOptConfigScreen extends Screen {
                         (button, value) -> {
                             ModernOptConfig.SCALE_WHOLE_WINDOW.set(value);
                             ModernOptSettings.refresh();
+                            this.rebuildWidgets();
                         }));
 
         addLeft(new IntSlider(0, 0, COLUMN_WIDTH, 20,

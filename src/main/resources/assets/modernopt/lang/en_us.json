@@ -15,6 +15,7 @@
   "modernopt.option.jitterPreset.tooltip": "Sets MSR2 to own the R2 jitter. Disable TAA in the shader pack first; otherwise both stages jitter the same frame.",
   "modernopt.option.hudScale": "HUD resolution",
   "modernopt.option.scaleWholeWindow": "Whole-window",
+  "modernopt.option.hudScale.tooltip": "HUD resolution in world-only mode. 100 keeps the interface native; lower values render it at a reduced resolution. Ignored while Whole-window is on: the HUD then follows the internal world resolution.",
   "modernopt.option.shadowMapResolution": "Shadow map resolution",
   "modernopt.option.shadowUpdateInterval": "Shadow update",
   "modernopt.option.shadowDynamicSkip": "Dynamic shadow skip",
