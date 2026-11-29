@@ -473,9 +473,11 @@ drawn into the shadow map.
 `shadows.dynamicSkip` (default off) and `shadows.targetUpdates` (30-144 per second, default 60)
 choose the interval from the measured FPS instead. The mod computes `fps / targetUpdates`, rounds
 to 0.25 frames and clamps the result to 1-20 frames, then feeds it to the same fractional scheduler.
-The actual rate cannot exceed the frame rate: at 60 FPS a 144/s target still updates every frame,
-while a 30/s target at 160 FPS holds the map for about five frames. The manual interval slider is
-ignored while dynamic skip is on. Updates are skipped only for the shadow pass; the held matrix,
+A 0.25-frame step is adopted only when the current interval is more than 12 % away from the
+requested rate, so small FPS noise does not flap the cadence; an interval change inside the held
+mode reuses the existing map instead of forcing a redraw. The actual rate cannot exceed the frame
+rate: at 60 FPS a 144/s target still updates every frame, while a 30/s target at 160 FPS holds the
+map for about five frames. The manual interval slider is ignored while dynamic skip is on. Updates are skipped only for the shadow pass; the held matrix,
 camera and caster checks described above still force an immediate rebuild when they need one.
 
 Iris clears the depth-source framebuffer directly and clears every custom image at the start of

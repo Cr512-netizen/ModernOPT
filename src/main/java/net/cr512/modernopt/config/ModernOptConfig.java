@@ -118,7 +118,9 @@ public final class ModernOptConfig {
                         "Desired shadow-map rebuilds per second when dynamicSkip is on (30-144).",
                         "The mod computes the skip interval from the measured FPS; the actual rate",
                         "cannot exceed the frame rate. The effective interval is rounded to 0.25 frames",
-                        "and capped at 20 frames so a very high FPS can still reach the target.")
+                        "and capped at 20 frames so a very high FPS can still reach the target.",
+                        "A 0.25 step is adopted only when the current rate is more than 12% off target,",
+                        "so small FPS noise does not flap the cadence.")
                 .defineInRange("targetUpdates", 60, 30, 144);
         b.pop();
 

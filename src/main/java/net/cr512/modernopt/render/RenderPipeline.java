@@ -581,11 +581,15 @@ public final class RenderPipeline {
         }
         double shadowInterval = shadowEffectiveInterval;
         if (shadowInterval != shadowStatsInterval) {
+            boolean wasHolding = shadowStatsInterval > 1.0;
+            boolean nowHolding = shadowInterval > 1.0;
             shadowStatsInterval = shadowInterval;
-            // Interval changes are a policy change: drop the held map and matrices so the next
-            // shadow pass is a real draw. This also covers 1 -> 2, where no matrices used to be
-            // captured at all and the first held frame could use identity/stale matrices.
-            shadowHoldResetTargets();
+            // A held map and its matrices stay valid across small interval changes. Only reset
+            // when entering/leaving the hold, or when no map has been captured yet; otherwise a
+            // 0.25-step FPS adjustment would force an unnecessary redraw.
+            if (!nowHolding || !wasHolding || !shadowHoldHaveMap) {
+                shadowHoldResetTargets();
+            }
             if (Boolean.getBoolean("modernopt.bench")) {
                 ModernOPT.LOG.info("[BENCH][SHADOW] interval={} fps={} target={}/s dynamic={}",
                         shadowInterval, Minecraft.getInstance().getFps(),
@@ -1189,6 +1193,8 @@ public final class RenderPipeline {
     private static double shadowStatsInterval = -1.0;
     /** Cached frames-per-rebuild after applying the FPS-driven mode; stable for one frame. */
     private static double shadowEffectiveInterval = 1.0;
+    /** Last interval chosen by the FPS-driven mode; kept across frames for hysteresis. */
+    private static double shadowDynamicInterval;
     private static boolean shadowHoldFboWarned;
     private static boolean shadowClearWindow;
     private static boolean shadowClearWindowLogged;
@@ -1241,24 +1247,39 @@ public final class RenderPipeline {
 
     /**
      * Resolves the manual interval once per frame, or derives it from the measured FPS when the
-     * dynamic mode is enabled. The result is quantised to 0.25-frame steps: fine enough to hit the
-     * requested updates per second, coarse enough that a one-FPS wobble does not reset the map.
+     * dynamic mode is enabled. The result is quantised to 0.25-frame steps and kept with a small
+     * hysteresis: a 0.25 step is only adopted when the current interval is more than 12 % away
+     * from the requested rate, so FPS noise at a quantisation boundary cannot flap the map.
      */
     private static void updateShadowEffectiveInterval() {
         double configured = Math.max(1.0, ModernOptSettings.shadowUpdateInterval());
         if (!ModernOptSettings.shadowDynamicSkip()) {
             shadowEffectiveInterval = configured;
+            shadowDynamicInterval = 0.0;
             return;
         }
         int fps = Minecraft.getInstance().getFps();
         if (fps <= 0) {
-            shadowEffectiveInterval = configured;
+            // No measurement yet: keep drawing every frame rather than holding a map for an
+            // arbitrary configured interval.
+            shadowEffectiveInterval = 1.0;
             return;
         }
         int target = Math.max(1, ModernOptSettings.shadowTargetUpdates());
         double raw = fps / (double) target;
         double clamped = Math.max(1.0, Math.min(20.0, raw));
-        shadowEffectiveInterval = Math.round(clamped * 4.0) / 4.0;
+        double candidate = Math.round(clamped * 4.0) / 4.0;
+        if (shadowDynamicInterval <= 0.0) {
+            shadowDynamicInterval = candidate;
+        } else {
+            double currentRate = fps / shadowDynamicInterval;
+            double rateError = Math.abs(currentRate - target);
+            double tolerance = Math.max(2.0, target * 0.12);
+            if (Math.abs(candidate - shadowDynamicInterval) >= 0.5 || rateError > tolerance) {
+                shadowDynamicInterval = candidate;
+            }
+        }
+        shadowEffectiveInterval = shadowDynamicInterval;
     }
 
     /** Effective average frames per shadow rebuild, including the FPS-driven mode. */
