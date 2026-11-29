@@ -11,6 +11,8 @@
   "modernopt.option.upscaler": "Upscaler",
   "modernopt.option.temporalPreset": "Temporal 42% preset (experimental)",
   "modernopt.option.qualityPreset": "Quality 67% preset (FSR 2 Quality ratio)",
+  "modernopt.option.jitterPreset": "Quality 67% jitter preset (TAA off)",
+  "modernopt.option.jitterPreset.tooltip": "Sets MSR2 to own the R2 jitter. Disable TAA in the shader pack first; otherwise both stages jitter the same frame.",
   "modernopt.option.hudScale": "HUD resolution",
   "modernopt.option.scaleWholeWindow": "Whole-window",
   "modernopt.option.shadowMapResolution": "Shadow map resolution",

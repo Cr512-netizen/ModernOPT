@@ -59,7 +59,10 @@ State suffixes used by the harness:
 | `!shadowX` | Average shadow update interval X (1.0-8.0, 0.5 steps, e.g. `!shadow1.5`). Without it the benchmark forces interval 1. |
 | `!conv` | Saves frames 1, 10 and 60 and computes convergence/detail metrics. |
 | `!panN` | Rotates the camera N degrees per tick (default 2). |
+| `!panholdN` | Stops panning N ticks before the end screenshot and holds the final angle, so every state ends on the same pose. Use with `!panN`. |
 | `!walkN` | Walks forward N/100 blocks per tick (default 0.04). |
+| `!fixedjitter` | Freezes MSR2's R2 sequence at one sub-pixel offset every frame; the control for the animated-jitter test. |
+| `!phaseN` | Offsets the R2 sequence at state start (0-63) so several screenshots sample different jitter phases. |
 | `!sunset` | Sets the server time to 13000. |
 | `!reload` | Closes and rebuilds the mod's shader programs at state start. |
 | `!pairs` | Saves four consecutive frames (p40..p43) for flicker inspection and logs the shadow depth-texture hash plus the shadow-fed custom images kept on held frames, so a cleared map or a dropped custom image is visible even when animated foliage or clouds dominate the screenshots. |
@@ -169,9 +172,12 @@ luma gradient and its ratio to the reference. The below-sky figure excludes anim
 otherwise dominate the error. A detail ratio near or above 1 means the reconstruction did not
 throw away high-frequency content.
 
-For motion, `!pan2!conv` and `!walk4!conv` expose history rejection and ghosting. Inspect the saved
-frames for trails on mobs, flowers and contraptions; the metrics alone cannot prove the absence of
-ghosting.
+For motion, `!pan1!panhold10` gives a pose-stable end shot after a pan; run the native state with
+the same suffix and pass its end screenshot as `-PbenchReference`. Repeat the MSR2 states with
+`!phase0`, `!phase16`, `!phase32` and `!phase48`, then average the SSIM: a single screenshot is
+sensitive to which R2 phase it lands on. `!pan2!conv` and `!walk4!conv` expose history rejection
+and ghosting directly. Inspect the saved frames for trails on mobs, flowers and contraptions; the
+metrics alone cannot prove the absence of ghosting.
 
 ## GPU floor
 

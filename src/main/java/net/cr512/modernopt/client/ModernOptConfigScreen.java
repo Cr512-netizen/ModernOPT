@@ -16,6 +16,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -183,6 +184,27 @@ public class ModernOptConfigScreen extends Screen {
                     ModernOptSettings.refresh();
                     this.rebuildWidgets();
                 })
+                .bounds(0, 0, COLUMN_WIDTH, 20)
+                .build());
+
+        addLeft(Button.builder(Component.translatable("modernopt.option.jitterPreset"), button -> {
+                    // MSR2 owns the sub-pixel jitter. This is the mode that accumulates the R2
+                    // sequence into real detail; it requires TAA to be disabled in the shader
+                    // pack, otherwise both stages would jitter the same frame. RCAS 80 restores
+                    // the sharpness that the temporal blend softens, while keeping the SSIM/MAE
+                    // advantage over the matched FSR 1 control.
+                    ModernOptConfig.RENDER_SCALE_PERCENT.set(67);
+                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
+                    ModernOptConfig.MSR2_LANCZOS.set(true);
+                    ModernOptConfig.MSR2_LANCZOS3.set(false);
+                    ModernOptConfig.MSR2_PACK_TAA.set(false);
+                    ModernOptConfig.MSR2_HISTORY_WEIGHT.set(0.70);
+                    ModernOptConfig.MSR2_SHARPNESS.set(80);
+                    ModernOptConfig.MSR2_DYNAMIC_RES.set(false);
+                    ModernOptSettings.refresh();
+                    this.rebuildWidgets();
+                })
+                .tooltip(Tooltip.create(Component.translatable("modernopt.option.jitterPreset.tooltip")))
                 .bounds(0, 0, COLUMN_WIDTH, 20)
                 .build());
 

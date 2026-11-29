@@ -70,6 +70,18 @@ same run: 171 FPS, SSIM 0.724, MAE 0.0375, sharpness ratio 0.944, overshoot 0.11
 is 178 FPS, SSIM 0.704, sharpness 0.892. The 67 % preset is for quality-first use; the 50 %
 Performance path remains above FSR 1 at 200 FPS.
 
+**0.8.3 jitter mode (TAA off, 67 %):** `msr2.packTaa=false` lets MSR2 own the R2 sub-pixel jitter. The
+**Quality 67% jitter preset** sets MSR2, Lanczos-2, history 0.70, RCAS 80 and 67 % scale. Disable
+TAA in the shader pack first; otherwise both stages jitter the same frame. Against the matched
+FSR 1 + Lanczos-2 + RCAS 50 control on a 1°/tick pan with the camera held for 10 ticks, averaged
+over four R2 phases: SSIM 0.724 vs 0.689 (+5.0 %, median +3.7 %), MAE 0.0392 vs 0.0429, sharpness
+ratio 0.914 vs 0.913, overshoot 0.103 vs 0.115, 159 vs 164 FPS, 1 % low 136 vs 138. After a
+20-tick settle: SSIM 0.722 vs 0.698 (+3.3 %), MAE 0.0390 vs 0.0410, sharpness 0.901 vs 0.901,
+161 vs 165 FPS. A fixed jitter offset is neutral (SSIM ratio 1.004), so the gain comes from the
+animated R2 sequence, not from the Lanczos base. Single-frame SSIM depends on the R2 phase and the
+fast-pan transient can dip below FSR 1 for a few frames, so this mode is opt-in. With pack TAA on,
+keep `packTaa=true` and use the standard Quality 67 % preset.
+
 **Whole-window note (0.8.0+):** with an Iris shader pack, whole-window uses two layers. The world
 (including the hand and the pack composite) renders into a small world target and keeps the **full
 MSR2 temporal path**; HUD/chat/menus render into a separate transparent UI target at the same

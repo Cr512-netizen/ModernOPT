@@ -11,6 +11,8 @@
   "modernopt.option.upscaler": "Апскейлер",
   "modernopt.option.temporalPreset": "Пресет Temporal 42%",
   "modernopt.option.qualityPreset": "Пресет качества 67 % (FSR 2 Quality)",
+  "modernopt.option.jitterPreset": "Пресет 67 % с jitter (TAA выкл.)",
+  "modernopt.option.jitterPreset.tooltip": "MSR2 сам добавляет R2 jitter. Сначала выключи TAA в шейдерпаке, иначе оба этапа будут джиттерить один кадр.",
   "modernopt.option.hudScale": "Разрешение интерфейса",
   "modernopt.option.scaleWholeWindow": "Всё окно",
   "modernopt.option.shadowMapResolution": "Разрешение карты теней",
