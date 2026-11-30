@@ -56,7 +56,7 @@ pack's output and upscales it. MSAA is also forced off in MSR mode and that is l
 per-entity screen-space motion vectors for moving entities, with an output-resolution history and
 an RCAS sharpen pass.
 
-**0.8.3 quality path:** the current frame is reconstructed at output resolution with the same
+**0.8.4 quality path:** the current frame is reconstructed at output resolution with the same
 Lanczos-2 shader FSR 1 uses, then accumulated in an output-resolution history with per-entity
 motion vectors and RCAS. With the pack's TAA owning sub-pixel jitter and the control matched on
 Lanczos-2 and RCAS 50, MSR2 is statistically tied with FSR 1: SSIM +0.1 %, MAE -0.6 %, sharpness
@@ -65,7 +65,7 @@ the temporal pass stabilises the image but does not invent detail. The **Standar
 preset keeps history 0.60 and RCAS 60; the tables below use the matched RCAS 50 control so the
 comparison is like-for-like.
 
-**0.8.3 jitter mode (TAA off, 67 %):** `msr2.packTaa=false` lets MSR2 own the R2 sub-pixel jitter.
+**0.8.3+ jitter mode (TAA off, 67 %):** `msr2.packTaa=false` lets MSR2 own the R2 sub-pixel jitter.
 The **Quality 67 % jitter preset** sets MSR2, Lanczos-2, history 0.70, RCAS 80 and 67 % scale.
 Disable TAA in the shader pack first; otherwise both stages jitter the same frame. Against the
 matched FSR 1 + Lanczos-2 + RCAS 50 control on a 1°/tick pan with the camera held for 10 ticks,
@@ -259,7 +259,8 @@ Key points:
 
 The methodology and the state suffixes are in [TESTING.md](TESTING.md). `runClient` is a normal dev
 client; `runBench` is the explicit benchmark entry point. The numbers below are from the 0.8.3
-build on one machine and one scene: RTX 5060 Ti 16 GB / Ryzen 7 7800X3D, 1920x1080, a standard
+renderer, which is unchanged in the 0.8.4 main-sync build apart from screenshot and viewport state
+fixes; they were measured on one machine and one scene: RTX 5060 Ti 16 GB / Ryzen 7 7800X3D, 1920x1080, a standard
 shader pack, render distance 16, frozen time and weather, static camera, 2048 shadow map. Each
 scale runs in its own process so a target resize cannot leak into the next sample. FPS uses a
 60-tick warmup and 80-tick sample. Quality uses the same run with world animation frozen, so
