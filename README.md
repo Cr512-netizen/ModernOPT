@@ -46,9 +46,10 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.8.4** - main-branch sync, screenshot texture-state fix, viewport guard, refreshed benchmark
-data, MSR2 jitter preset and dynamic shadow skip. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.8.4).
+**0.8.5** - documentation split into a short README and a technical DOCS guide, cleaned release
+notes, consolidated branches, and user-facing text free of third-party mod names. Includes the
+0.8.4 screenshot/viewport fixes and the 0.8.3 MSR2 jitter preset and dynamic shadow skip. See the
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.8.5).
 
 ## License
 

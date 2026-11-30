@@ -59,7 +59,7 @@ pack's output and upscales it. MSAA is also forced off in MSR mode and that is l
 per-entity screen-space motion vectors for moving entities, with an output-resolution history and
 an RCAS sharpen pass.
 
-**0.8.4 quality path:** the current frame is reconstructed at output resolution with the same
+**0.8.5 quality path:** the current frame is reconstructed at output resolution with the same
 Lanczos-2 shader FSR 1 uses, then accumulated in an output-resolution history with per-entity
 motion vectors and RCAS. With the pack's TAA owning sub-pixel jitter and the control matched on
 Lanczos-2 and RCAS 50, MSR2 is statistically tied with FSR 1: SSIM +0.1 %, MAE -0.6 %, sharpness
@@ -262,8 +262,8 @@ Key points:
 
 The methodology and the state suffixes are in [TESTING.md](TESTING.md). `runClient` is a normal dev
 client; `runBench` is the explicit benchmark entry point. The numbers below are from the 0.8.3
-renderer, which is unchanged in the 0.8.4 main-sync build apart from screenshot and viewport state
-fixes; they were measured on one machine and one scene: RTX 5060 Ti 16 GB / Ryzen 7 7800X3D, 1920x1080, a standard
+renderer, which is unchanged in the 0.8.4/0.8.5 cleanup builds apart from screenshot and viewport
+state fixes; they were measured on one machine and one scene: RTX 5060 Ti 16 GB / Ryzen 7 7800X3D, 1920x1080, a standard
 shader pack, render distance 16, frozen time and weather, static camera, 2048 shadow map. Each
 scale runs in its own process so a target resize cannot leak into the next sample. FPS uses a
 60-tick warmup and 80-tick sample. Quality uses the same run with world animation frozen, so
