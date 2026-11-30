@@ -12,12 +12,11 @@ the README tables.
 | --- | --- |
 | Minecraft | 1.21.1 |
 | NeoForge | 21.1.264 |
-| Sodium | 0.8.13+mc1.21.1 |
-| Iris | 1.8.14-beta.1+mc1.21.1 |
-| Complementary Unbound | r5.9.3 |
+| Shader pack | a standard supported pack |
+| Settings integration | optional |
 | ModernOPT | version under test |
 
-This is the minimum stack in which the render target, Iris pipeline and shadow-hold hooks are
+This is the minimum stack in which the render target, shader-pack pipeline and shadow-hold hooks are
 actually exercised. Nothing else is installed.
 
 ## Scene
@@ -70,12 +69,12 @@ State suffixes used by the harness:
 | `!mob` | Summons a pig in front of the player for temporal ghosting and flying-entity checks. |
 | `!nomv` | Disables MSR2's per-entity motion vectors for an A/B against camera-only reprojection. |
 | `!swapmv` | Toggles MSR2 motion vectors at pair frame 40 for a same-run A/B. |
-| `!msaaN` | Audit switch: requests MSAA 2/4/8/16. Ignored while an Iris pack is active. |
-| `!ssaa` | Audit switch: requests SSAA. Ignored while an Iris pack is active. |
+| `!msaaN` | Audit switch: requests MSAA 2/4/8/16. Ignored while a shader pack is active. |
+| `!ssaa` | Audit switch: requests SSAA. Ignored while a shader pack is active. |
 | `!fxaa` | Audit switch: enables FXAA for the state. |
 | `!drs` | Audit switch: enables MSR2 dynamic resolution for the state. |
 | `!nohist` | Audit switch: forces MSR2's history blend to zero and outputs the reconstructed current frame. Isolates spatial reconstruction from temporal history. |
-| `!nopacktaa` | Audit switch: tells MSR2 the Iris pack has no TAA, so MSR2 supplies its own R2 jitter. `!packtaa` restores the default. |
+| `!nopacktaa` | Audit switch: tells MSR2 the shader pack has no TAA, so MSR2 supplies its own R2 jitter. `!packtaa` restores the default. |
 | `!lanczos3` | Uses the wider Lanczos-3 kernel for FSR 1, MSR and MSR2. |
 | `!nolanczos` | Disables Lanczos for FSR 1/MSR and inside MSR2. |
 
