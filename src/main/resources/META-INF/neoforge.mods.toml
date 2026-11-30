@@ -13,8 +13,8 @@ description = '''${mod_description}'''
 [[mixins]]
 config = "modernopt.mixins.json"
 
-# Profiling-only hooks into Iris (shadow/composite GPU timers). The config is optional and is
-# skipped by its plugin when Iris is not installed.
+# Profiling-only hooks into the shader pack (shadow/composite GPU timers). The config is optional
+# and is skipped by its plugin when the pack integration is not installed.
 [[mixins]]
 config = "modernopt.iris.mixins.json"
 
@@ -32,7 +32,7 @@ versionRange = "${minecraft_version_range}"
 ordering = "NONE"
 side = "CLIENT"
 
-# Sodium 0.8.13 reads this property to find optional config entry points.
-# The class is only loaded by Sodium and is inert when Sodium is not installed.
+# The optional settings integration reads this property to find config entry points.
+# The class is only loaded by that integration and is inert when it is not installed.
 [modproperties.${mod_id}]
 "sodium:config_api_user" = "net.cr512.modernopt.compat.sodium.ModernOptSodiumConfig"
