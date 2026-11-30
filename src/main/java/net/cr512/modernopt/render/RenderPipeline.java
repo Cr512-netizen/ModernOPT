@@ -981,6 +981,9 @@ public final class RenderPipeline {
             // says the pack has TAA disabled, in which case MSR2 supplies the only jitter.
             jitterX = 0.0F;
             jitterY = 0.0F;
+            // The pack owns the jitter, but MSR2 still needs the captured pose to accumulate
+            // the pack's stable current frame. Without this the temporal path falls back to
+            // spatial whenever packTaa is on.
             poseCaptured = true;
             return projection;
         }
@@ -2710,6 +2713,14 @@ public final class RenderPipeline {
             return false;
         }
 
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.getWindow() == null) {
+            return false;
+        }
+        if (width != minecraft.getWindow().getWidth() || height != minecraft.getWindow().getHeight()) {
+            return false;
+        }
+
         GlStateManager._viewport(0, 0, target.viewWidth, target.viewHeight);
         return true;
     }
@@ -2816,44 +2827,42 @@ public final class RenderPipeline {
     }
 
     /**
-     * Moves the screenshot's texture read to a scratch unit.
+     * Saves the texture unit that {@link Screenshot#takeScreenshot} is about to change.
      *
      * <p>Vanilla binds the main colour texture to the currently active unit and never restores
-     * it. Sodium and Iris cache which texture they last bound per unit, so writing the screen
-     * image to a unit they consider "already bound" desynchronises their cache: the next world
-     * frame keeps sampling the screen instead of the block atlas, and the HUD is smeared over
-     * every block. Doing the read on unit 11 (the last unit tracked by
-     * {@link GlStateManager}) leaves the units world rendering uses untouched. The scratch
-     * unit's previous binding is restored afterwards for the same reason.</p>
+     * it. Render integrations cache which texture they last bound per unit, so leaving the
+     * screen image there desynchronises that cache: the next world frame keeps sampling the
+     * screen instead of the block atlas, and the HUD is smeared over every block. Saving and
+     * restoring the exact unit and binding makes screenshots side-effect free.</p>
+     *
+     * <p>The previous implementation moved the read to unit 11 to avoid touching world units.
+     * That is unsafe: {@code GlStateManager} caches bindings per unit, and other renderers may
+     * bind textures outside that cache. The cached unit 11 binding can then disagree with the
+     * real GL binding, and {@code takeScreenshot} downloads whatever texture is actually there
+     * (the font atlas, visible as glyphs tiled over the saved image) instead of the world
+     * colour. Reading on the current unit and restoring it keeps the cache and GL state in
+     * sync.</p>
      */
     public static void saveTextureStateBeforeScreenshot() {
         if (!RenderSystem.isOnRenderThread()) {
             return;
         }
-        // GlStateManager tracks units 0..11; 11 is the least likely one a world shader keeps
-        // bound between frames.
-        int scratch = GL13C.GL_TEXTURE0 + 11;
-        int previousActive = GlStateManager._getActiveTexture();
-        GlStateManager._activeTexture(scratch);
+        screenshotTextureUnit = GlStateManager._getActiveTexture();
         screenshotTextureId = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
-        screenshotTextureUnit = previousActive;
-        // Deliberately leave the scratch unit active: takeScreenshot() binds there.
     }
 
-    /** Restores the scratch unit and the active unit saved by the method above. */
+    /** Restores the unit and binding saved by the method above. */
     public static void restoreTextureStateAfterScreenshot() {
         if (!RenderSystem.isOnRenderThread() || screenshotTextureUnit < 0) {
             return;
         }
-        int previousActive = screenshotTextureUnit;
+        int unit = screenshotTextureUnit;
         int texture = screenshotTextureId;
         screenshotTextureUnit = -1;
         screenshotTextureId = 0;
 
-        int scratch = GL13C.GL_TEXTURE0 + 11;
-        GlStateManager._activeTexture(scratch);
+        GlStateManager._activeTexture(unit);
         GlStateManager._bindTexture(texture);
-        GlStateManager._activeTexture(previousActive);
     }
 
     /** Drops every GL object; called from the client stopping event so nothing leaks on world exit. */
