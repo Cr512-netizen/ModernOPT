@@ -29,6 +29,12 @@ public final class ModernOptSettings {
     private static volatile int hudScalePercent = 100;
     private static volatile boolean scaleWholeWindow;
 
+    // Frame generation
+    private static volatile boolean frameGenEnabled = false;
+    private static volatile int frameGenMultiplier = 2;
+    private static volatile int frameGenMinBaseFps = 30;
+    private static volatile boolean frameGenDebugOverlay = false;
+
     // MSR2 settings
     private static volatile boolean msr2Enabled = false;
     private static volatile boolean msr2Lanczos = true;
@@ -73,6 +79,11 @@ public final class ModernOptSettings {
         fp16World = ModernOptConfig.FP16_WORLD.get();
         hudScalePercent = ModernOptConfig.HUD_SCALE_PERCENT.get();
         scaleWholeWindow = ModernOptConfig.SCALE_WHOLE_WINDOW.get();
+
+        frameGenEnabled = ModernOptConfig.FRAMEGEN_ENABLED.get();
+        frameGenMultiplier = ModernOptConfig.FRAMEGEN_MULTIPLIER.get();
+        frameGenMinBaseFps = ModernOptConfig.FRAMEGEN_MIN_BASE_FPS.get();
+        frameGenDebugOverlay = ModernOptConfig.FRAMEGEN_DEBUG_OVERLAY.get();
 
         // MSR2 is selected by the upscaler dropdown; the old boolean is kept only so existing
         // config files do not fail validation. It no longer overrides another upscaler.
@@ -181,6 +192,25 @@ public final class ModernOptSettings {
     /** Scale the whole frame (world + HUD + presentation) instead of only the world target. */
     public static boolean scaleWholeWindow() {
         return scaleWholeWindow;
+    }
+
+    // Frame generation getters
+    public static boolean frameGenEnabled() {
+        return frameGenEnabled;
+    }
+
+    /** Frames displayed per real frame (2-4). */
+    public static int frameGenMultiplier() {
+        return frameGenMultiplier;
+    }
+
+    /** Do not generate frames below this real frame rate. */
+    public static int frameGenMinBaseFps() {
+        return frameGenMinBaseFps;
+    }
+
+    public static boolean frameGenDebugOverlay() {
+        return frameGenDebugOverlay;
     }
 
     // MSR2 getters

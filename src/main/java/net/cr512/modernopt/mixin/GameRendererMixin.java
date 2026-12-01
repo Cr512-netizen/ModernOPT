@@ -37,7 +37,8 @@ public abstract class GameRendererMixin {
     /** The menu blur post-chain is sized for a window-sized main target and breaks scaling. */
     @Inject(method = "processBlurEffect(F)V", at = @At("HEAD"), cancellable = true)
     private void modernopt$skipBlurWholeWindow(float partialTick, CallbackInfo callbackInfo) {
-        if (RenderPipeline.wholeWindowActive()) {
+        if (RenderPipeline.wholeWindowActive()
+                || net.cr512.modernopt.framegen.FrameGenPipeline.isActive()) {
             callbackInfo.cancel();
         }
     }
@@ -110,7 +111,12 @@ public abstract class GameRendererMixin {
         RenderPipeline.beginHudFrame(minecraft);
     }
 
-    @Inject(
+    /**
+     * Wraps the vanilla hand submission. A cancellable {@code @Inject} at this
+     * call would cancel the whole {@code renderItemInHand} method and skip its
+     * matrix-stack cleanup; a wrap can skip only the hand call.
+     */
+    @com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation(
             method = "renderItemInHand(Lnet/minecraft/client/Camera;FLorg/joml/Matrix4f;)V",
             at = @At(
                     value = "INVOKE",
@@ -120,10 +126,31 @@ public abstract class GameRendererMixin {
                             + "Lnet/minecraft/client/player/LocalPlayer;I)V"
             )
     )
-    private void modernopt$renderDeferredHand(Camera camera, float partialTick, Matrix4f pose,
-            CallbackInfo callbackInfo,
-            @com.llamalad7.mixinextras.sugar.Local PoseStack poseStack) {
-        RenderPipeline.renderDeferredHand((GameRenderer) (Object) this, camera, partialTick, poseStack);
+    private void modernopt$renderDeferredHand(
+            net.minecraft.client.renderer.ItemInHandRenderer renderer,
+            float partialTick,
+            PoseStack poseStack,
+            net.minecraft.client.renderer.MultiBufferSource.BufferSource buffers,
+            net.minecraft.client.player.LocalPlayer player,
+            int light,
+            com.llamalad7.mixinextras.injector.wrapoperation.Operation<Void> original) {
+        if (net.cr512.modernopt.framegen.FrameGenPipeline.wantsSeparateHand()) {
+            // Frame generation composites the hand after the world, so vanilla's own
+            // draw must not run into the world target. The deferred method still uses
+            // the same item renderer and the already-configured hand projection.
+            net.cr512.modernopt.framegen.FrameGenPipeline.beginViewmodelPass();
+            RenderPipeline.renderDeferredHand((GameRenderer) (Object) this,
+                    ((GameRenderer) (Object) this).getMainCamera(), partialTick, poseStack);
+            net.cr512.modernopt.framegen.FrameGenPipeline.endViewmodelPass();
+            return;
+        }
+        if (RenderPipeline.shouldRenderDeferredHand()) {
+            // Iris cancels the vanilla call below and expects ModernOPT's native hand
+            // copy instead. Keep the original call so Iris can perform its own skip.
+            RenderPipeline.renderDeferredHand((GameRenderer) (Object) this,
+                    ((GameRenderer) (Object) this).getMainCamera(), partialTick, poseStack);
+        }
+        original.call(renderer, partialTick, poseStack, buffers, player, light);
     }
 
     /**

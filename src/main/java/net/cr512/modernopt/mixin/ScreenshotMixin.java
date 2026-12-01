@@ -33,6 +33,13 @@ public abstract class ScreenshotMixin {
             ordinal = 0
     )
     private static RenderTarget modernopt$completedFrame(RenderTarget target) {
+        // Frame generation keeps the world, HUD and hand in separate targets and
+        // composites them at present time. Use the last composited frame so F2
+        // still captures the interface instead of the world layer only.
+        RenderTarget frameGen = net.cr512.modernopt.framegen.FrameGenPipeline.presentedFrameTarget();
+        if (frameGen != null) {
+            return frameGen;
+        }
         return RenderPipeline.completedFrameTarget(target);
     }
 

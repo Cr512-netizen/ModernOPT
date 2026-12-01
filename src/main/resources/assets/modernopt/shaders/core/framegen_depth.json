@@ -1,0 +1,7 @@
+{
+    "vertex": "modernopt:blit",
+    "fragment": "modernopt:framegen_depth",
+    "samplers": [
+        { "name": "InputSampler" }
+    ]
+}

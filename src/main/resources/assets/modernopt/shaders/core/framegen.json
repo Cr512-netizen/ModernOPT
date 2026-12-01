@@ -1,0 +1,23 @@
+{
+    "vertex": "modernopt:blit",
+    "fragment": "modernopt:framegen",
+    "samplers": [
+        { "name": "PrevColor" },
+        { "name": "CurColor" },
+        { "name": "PrevDepth" },
+        { "name": "CurDepth" },
+        { "name": "Motion" },
+        { "name": "Ui" },
+        { "name": "Viewmodel" }
+    ],
+    "uniforms": [
+        { "name": "PrevInvVP", "type": "matrix4x4", "count": 16,
+          "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "CurInvVP", "type": "matrix4x4", "count": 16,
+          "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "MidVP", "type": "matrix4x4", "count": 16,
+          "values": [ 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0 ] },
+        { "name": "Params", "type": "float", "count": 4, "values": [ 0.0, 0.02, 0.0, 1.0 ] },
+        { "name": "Valid", "type": "float", "count": 4, "values": [ 1.0, 1.0, 1.0, 1.0 ] }
+    ]
+}

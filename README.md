@@ -17,6 +17,9 @@ rendering.
   sub-pixel detail. Measured +4.5-4.7 % SSIM at matched sharpness against the FSR 1 control.
 - **Dynamic shadow skip**: a 30-144 updates/s target, converted to a stable frame interval from
   the measured FPS. The manual shadow interval remains available.
+- **Frame generation 2x-4x**: generated frames are reprojected from the previous real world image,
+  its depth and MSR2 entity motion vectors. The HUD and first-person hand stay native and are
+  composited after the warp, so they never shake or soften. Uses the world-only presentation path.
 - **Native HUD** when whole-window is off; whole-window mode scales the HUD with the world.
 - **MSAA, SSAA and FXAA** options, with sensible fallbacks when a shader pack owns the pipeline.
 
@@ -36,6 +39,11 @@ Shader packs and the optional video-settings integration are supported but not r
 - **MSR2 jitter:** disable TAA in the shader pack, then use **Quality 67 % jitter (TAA off)**.
 - **Native HUD:** turn **Whole-window** off and keep **HUD resolution** at 100 %.
 - **Shadows:** enable **Dynamic shadow skip** and set the target between 30 and 144 updates/s.
+- **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
+  sweet spot; 3x/4x need a base frame rate closer to the monitor refresh rate. The HUD and hand
+  stay native; whole-window is temporarily replaced by the world-only layout while it is on.
+  Generation pauses for 20 frames after camera movement, so newly revealed terrain is rendered
+  normally instead of being stretched.
 
 ## Documentation
 
@@ -46,10 +54,11 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.8.5** - documentation split into a short README and a technical DOCS guide, cleaned release
-notes, consolidated branches, and user-facing text free of third-party mod names. Includes the
-0.8.4 screenshot/viewport fixes and the 0.8.3 MSR2 jitter preset and dynamic shadow skip. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.8.5).
+**0.9.0** - frame generation. Real frames are rendered as before; generated frames are
+reprojected from the previous real colour, depth and MSR2 entity motion vectors, with the HUD and
+first-person hand kept in separate native layers. Supports 2x, 3x and 4x; 2x is the quality
+sweet spot. Also fixes dynamic resolution in whole-window mode and the DRS log format. See the
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.0).
 
 ## License
 

@@ -26,6 +26,12 @@ public final class ModernOPT {
     public static final String MOD_ID = "modernopt";
     public static final Logger LOG = LogUtils.getLogger();
 
+    /** Logs a frame generation failure once per process without taking the renderer down. */
+    public static void logFrameGenFailure(String what, Throwable throwable) {
+        LOG.error("[ModernOPT] frame generation {}; the feature is disabled until the next shader reload",
+                what, throwable);
+    }
+
     public ModernOPT(IEventBus modBus, ModContainer container) {
         if (!FMLEnvironment.dist.isClient()) {
             LOG.info("[ModernOPT] dedicated server detected, nothing to do");

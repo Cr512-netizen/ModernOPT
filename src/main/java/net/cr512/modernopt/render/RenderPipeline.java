@@ -160,6 +160,10 @@ public final class RenderPipeline {
     private static int msrFrameIndex;
     private static MotionVectorRenderer motionVectors;
     private static long motionFrameIndex;
+    /** MSR2 entity motion vectors for the current world frame, consumed by frame generation. */
+    private static int frameGenMotionTexture;
+    private static int frameGenMotionWidth;
+    private static int frameGenMotionHeight;
     static {
         float phi = 1.324717957244746f; // plastic constant (real root of x^3 = x + 1)
         for (int i = 0; i < 64; i++) {
@@ -182,6 +186,8 @@ public final class RenderPipeline {
     private static int cachedFsrRcasSharpness = 25;
     private static int cachedSoftness = 35;
     private static boolean cachedScaleWholeWindow;
+    private static boolean cachedFrameGenEnabled;
+    private static boolean loggedFrameGenWorldOnly;
     private static boolean wholeWindowActive;
     /** True when whole-window uses the split world/UI path with full temporal upscaling. */
     private static boolean wholeWindowTemporalSplit;
@@ -254,6 +260,11 @@ public final class RenderPipeline {
     /** Whether the deferred native-resolution hand pass should run this frame. */
     public static boolean shouldRenderDeferredHand() {
         return deferredHandThisFrame;
+    }
+
+    /** Cancels the deferred hand when a generated frame fell back to a normal world pass. */
+    public static void cancelDeferredHand() {
+        deferredHandThisFrame = false;
     }
 
     /** Returns the width {@code Window#getWidth} should report, or {@code -1} for the real one. */
@@ -528,6 +539,10 @@ public final class RenderPipeline {
         shadowClearWindow = false;
         shadowHoldSkipFrame = false;
         lastFrameScaled = false;
+        frameGenMotionTexture = 0;
+        frameGenMotionWidth = 0;
+        frameGenMotionHeight = 0;
+        net.cr512.modernopt.framegen.FrameGenPipeline.beginFrame();
         worldActive = false;
         msrThisFrame = false;
         msr2ThisFrame = false;
@@ -554,6 +569,12 @@ public final class RenderPipeline {
             return;
         }
 
+        // A new level invalidates the frame-generation history before any frame
+        // decision is made; the old world's depth and motion vectors are meaningless.
+        if (minecraft.level != lastLevel) {
+            net.cr512.modernopt.framegen.FrameGenPipeline.reset();
+        }
+
         // Cache settings once per frame
         ModernOptSettings.refresh();
         if (!ModernOptSettings.enabled()) {
@@ -571,6 +592,32 @@ public final class RenderPipeline {
 
         // Fast settings cache - only refresh when actually changed
         cacheSettings();
+
+        // A generated frame skips the entire world pass. The native main target
+        // is bound here so the generated-world pass and the later hand/HUD layers
+        // have a valid destination; LevelRenderer is cancelled by its mixin.
+        if (cachedFrameGenEnabled && net.cr512.modernopt.framegen.FrameGenPipeline.beginGeneratedFrame(minecraft)) {
+            restoreWindowSizedMainTarget(minecraft);
+            RenderTarget main = minecraft.getMainRenderTarget();
+            if (main != null) {
+                main.bindWrite(true);
+            }
+            realWindowWidth = minecraft.getWindow().getWidth();
+            realWindowHeight = minecraft.getWindow().getHeight();
+            windowScaled = false;
+            wholeWindowActive = false;
+            worldActive = false;
+            fastWorldActive = false;
+            frameWorldTarget = null;
+            lastFrameScaled = true;
+            msrThisFrame = false;
+            msr2ThisFrame = false;
+            poseCaptured = false;
+            deferredHandThisFrame = true;
+            return;
+        }
+
+        net.cr512.modernopt.framegen.FrameGenPipeline.noteRealFrameStart();
         updateShadowEffectiveInterval();
         // Detection alone does not compile the program: the first switch to MSR2 after launch
         // used to fall through to the spatial fallback until a resource reload. Load it here.
@@ -599,15 +646,17 @@ public final class RenderPipeline {
         }
         updateMovingResolution(minecraft);
 
+        // Dynamic Resolution Scaling (DRS) for MSR2. It has to run before the
+        // whole-window branch: that branch returns early and used to make DRS a
+        // no-op for every scale below 100%, which is exactly where it matters.
+        if (cachedMsrEnabled && cachedMsrDynamicRes) {
+            applyDrs();
+        }
+
         if (cachedScaleWholeWindow && beginWholeWindowFrame(minecraft)) {
             return;
         }
         restoreWindowSizedMainTarget(minecraft);
-        
-        // Dynamic Resolution Scaling (DRS) for MSR
-        if (cachedMsrEnabled && cachedMsrDynamicRes) {
-            applyDrs();
-        }
 
         int windowWidth = minecraft.getWindow().getWidth();
         int windowHeight = minecraft.getWindow().getHeight();
@@ -618,6 +667,7 @@ public final class RenderPipeline {
 
         if (minecraft.level != lastLevel) {
             lastLevel = minecraft.level;
+            net.cr512.modernopt.framegen.FrameGenPipeline.reset();
             resetHistory();
             resetMsr2History();
             lastUpscaler = null;
@@ -896,7 +946,8 @@ public final class RenderPipeline {
         // Apply to cachedRenderScale if DRS changed it
         if (drsCurrentPercent != cachedRenderScale) {
             cachedRenderScale = drsCurrentPercent;
-            ModernOPT.LOG.info("[ModernOPT] DRS: adjusted render scale to {}% (FPS: {:.1f})", drsCurrentPercent, fps);
+            ModernOPT.LOG.info("[ModernOPT] DRS: adjusted render scale to {}% (FPS: {})",
+                    drsCurrentPercent, String.format(java.util.Locale.ROOT, "%.1f", fps));
         }
     }
     
@@ -911,6 +962,19 @@ public final class RenderPipeline {
         cachedFsrRcasSharpness = ModernOptSettings.fsrRcasSharpness();
         cachedSoftness = ModernOptSettings.softness();
         cachedScaleWholeWindow = ModernOptSettings.scaleWholeWindow();
+        cachedFrameGenEnabled = ModernOptSettings.frameGenEnabled();
+        if (cachedFrameGenEnabled && cachedScaleWholeWindow) {
+            // Frame generation needs a native-resolution UI and hand layer. Whole-window
+            // deliberately renders the HUD at the internal world size, so it cannot provide
+            // the clean layer split. The setting is not written back to disk: turning frame
+            // generation off restores the player's whole-window preference.
+            cachedScaleWholeWindow = false;
+            if (!loggedFrameGenWorldOnly) {
+                loggedFrameGenWorldOnly = true;
+                ModernOPT.LOG.info("[ModernOPT] frame generation uses the world-only presentation "
+                        + "path so the HUD and hand stay native");
+            }
+        }
 
         // MSR2
         cachedMsrEnabled = cachedUpscaler == UpscalerType.MSR2;
@@ -949,6 +1013,7 @@ public final class RenderPipeline {
      * pass; the hand pass gets the untouched matrix.</p>
      */
     public static Matrix4f jitterProjection(Matrix4f projection, Camera camera) {
+        net.cr512.modernopt.framegen.FrameGenPipeline.capturePose(camera, projection);
         RenderTarget source = wholeWindowActive
                 ? Minecraft.getInstance().getMainRenderTarget() : scaled;
         if (!msrThisFrame && !msr2ThisFrame || source == null) {
@@ -1052,6 +1117,10 @@ public final class RenderPipeline {
 
     /** The downscaled GUI target while the HUD is being rendered, otherwise {@code null}. */
     public static RenderTarget activeHudTarget() {
+        RenderTarget frameGenUi = net.cr512.modernopt.framegen.FrameGenPipeline.activeUiTarget();
+        if (frameGenUi != null) {
+            return frameGenUi;
+        }
         return hudActive ? hudTarget : null;
     }
 
@@ -1068,6 +1137,13 @@ public final class RenderPipeline {
         hudActive = false;
         wholeWindowUiReady = false;
         if (!ModernOptSettings.enabled()) {
+            return;
+        }
+        if (!wholeWindowActive
+                && net.cr512.modernopt.framegen.FrameGenPipeline.beginUi(minecraft)) {
+            // Frame generation has already composed the native world + hand frame;
+            // the GUI now draws the HUD directly into that same frame.
+            hudActive = false;
             return;
         }
         if (wholeWindowActive) {
@@ -1140,6 +1216,10 @@ public final class RenderPipeline {
 
     /** Composites the downscaled HUD over the world in the real main target. */
     public static void endHudFrame(Minecraft minecraft) {
+        if (net.cr512.modernopt.framegen.FrameGenPipeline.endUi()) {
+            // The HUD is already in the frame-generation presentation target.
+            return;
+        }
         if (wholeWindowActive) {
             // Keep the split UI layer for endWholeWindowFrame(); the old whole-frame path draws
             // the HUD directly into the world target and has nothing to save here.
@@ -1178,6 +1258,51 @@ public final class RenderPipeline {
     /** The target the world renders into, or {@code null} while scaling is inactive. */
     public static RenderTarget scaledTarget() {
         return activeWorldTarget();
+    }
+
+    /** Shader library currently in use, for the optional frame generation pass. */
+    public static ShaderLibrary shaderLibrary() {
+        return shaders;
+    }
+
+    /**
+     * The real main target field, bypassing the HUD redirection in
+     * {@code MinecraftMixin}. Frame generation needs the actual world attachment
+     * while the GUI target is being used as the presentation frame.
+     */
+    public static RenderTarget realMainTarget() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null) {
+            return null;
+        }
+        return ((net.cr512.modernopt.mixin.MinecraftAccessor) minecraft)
+                .modernopt$getMainRenderTargetField();
+    }
+
+    /**
+     * True when this frame has the ingredients frame generation needs: a separate
+     * off-screen world target, a single-sampled depth buffer and the world-only
+     * presentation path. Whole-window is intentionally excluded because its HUD is
+     * rendered at the internal world resolution.
+     */
+    public static boolean frameGenEligible() {
+        if (!worldActive || wholeWindowActive || frameWorldTarget == null) {
+            return false;
+        }
+        return fastWorldActive || scaled == null || !scaled.isMultisampled();
+    }
+
+    /** Entity motion vectors produced by MSR2 for the current frame (0 when unavailable). */
+    public static int frameGenMotionTexture() {
+        return frameGenMotionTexture;
+    }
+
+    public static int frameGenMotionWidth() {
+        return frameGenMotionWidth;
+    }
+
+    public static int frameGenMotionHeight() {
+        return frameGenMotionHeight;
     }
 
     // ------------------------------------------------------------------
@@ -1633,6 +1758,16 @@ public final class RenderPipeline {
         if (player == null || camera.getEntity() == null) {
             return;
         }
+        if (minecraft.level != null) {
+            // The deferred hand runs after the world pass, where the GUI's flat
+            // item lighting is still installed. Restore the level lighting the
+            // hand was rendered with in vanilla.
+            if (minecraft.level.effects().constantAmbientLight()) {
+                com.mojang.blaze3d.platform.Lighting.setupNetherLevel();
+            } else {
+                com.mojang.blaze3d.platform.Lighting.setupLevel();
+            }
+        }
         com.mojang.blaze3d.vertex.ByteBufferBuilder builder =
                 new com.mojang.blaze3d.vertex.ByteBufferBuilder(8192);
         MultiBufferSource.BufferSource buffers = MultiBufferSource.immediate(builder);
@@ -1646,10 +1781,14 @@ public final class RenderPipeline {
             int light = minecraft.getEntityRenderDispatcher().getPackedLightCoords(camera.getEntity(), partialTick);
             gameRenderer.itemInHandRenderer.renderHandsWithItems(partialTick, poseStack, buffers, player, light);
             buffers.endBatch();
-            // Second pass: Iris' skip test now accepts only translucent items (glass, ice, ...).
-            IrisCompat.setRenderingHandSolid(false);
-            gameRenderer.itemInHandRenderer.renderHandsWithItems(partialTick, poseStack, buffers, player, light);
-            buffers.endBatch();
+            // Iris hides one half of the hand for each pass. Without Iris the same
+            // call already rendered both halves, and a second call would draw the
+            // hand twice (visible as a darker, doubled viewmodel).
+            if (IrisCompat.isShaderPackInUse()) {
+                IrisCompat.setRenderingHandSolid(false);
+                gameRenderer.itemInHandRenderer.renderHandsWithItems(partialTick, poseStack, buffers, player, light);
+                buffers.endBatch();
+            }
         } catch (Throwable throwable) {
             ModernOPT.LOG.warn("[ModernOPT] deferred first-person hand failed", throwable);
         } finally {
@@ -1716,6 +1855,7 @@ public final class RenderPipeline {
             return;
         }
 
+        boolean worldReady = false;
         try {
             if (world == scaled && scaled != null) {
                 scaled.resolveMsaa();
@@ -1761,12 +1901,18 @@ public final class RenderPipeline {
             } else {
                 reconstructSpatial(main, world);
             }
+            worldReady = true;
         } catch (Throwable throwable) {
             ModernOPT.LOG.error("[ModernOPT] reconstruction failed, falling back to a plain blit", throwable);
             shaderFailure = true;
         } finally {
             restoreProjection(jittered);
             main.bindWrite(true);
+            if (worldReady) {
+                net.cr512.modernopt.framegen.FrameGenPipeline.captureWorld(
+                        main, world, frameGenMotionTexture,
+                        frameGenMotionWidth, frameGenMotionHeight);
+            }
             // The real main target is only used for the final composite now, so vanilla never
             // clears its depth buffer (its frame-start clear goes to the scaled target). A stale
             // all-zero depth buffer then fails the hand and HUD depth tests: the first-person
@@ -1778,7 +1924,10 @@ public final class RenderPipeline {
             // Iris cancels vanilla's hand pass while a pack is active and draws it inside the
             // world pipeline instead. That copy never survives the composite at a reduced render
             // scale, so the hand is redrawn natively right after this frame is upscaled.
-            deferredHandThisFrame = irisThisFrame;
+            // Frame generation always separates the hand: a warped viewmodel is the most visible
+            // artefact of a naive reprojection pass.
+            deferredHandThisFrame = irisThisFrame
+                    || net.cr512.modernopt.framegen.FrameGenPipeline.wantsSeparateHand();
             frameWorldTarget = null;
             GpuProfiler.end(GpuProfiler.UPSCALE);
         }
@@ -2103,6 +2252,7 @@ public final class RenderPipeline {
     public static void resetTemporalHistory() {
         resetHistory();
         resetMsr2History();
+        net.cr512.modernopt.framegen.FrameGenPipeline.reset();
     }
 
     private static void rememberUpscalerSettings(UpscalerType requested) {
@@ -2524,6 +2674,7 @@ public final class RenderPipeline {
         // one; both temporal histories restart on the next frame.
         resetHistory();
         resetMsr2History();
+        net.cr512.modernopt.framegen.FrameGenPipeline.reset();
     }
 
     private static boolean ensureShaders(Minecraft minecraft) {
@@ -2867,6 +3018,7 @@ public final class RenderPipeline {
 
     /** Drops every GL object; called from the client stopping event so nothing leaks on world exit. */
     public static void shutdown() {
+        net.cr512.modernopt.framegen.FrameGenPipeline.shutdown();
         restoreMainTarget();
         frameWorldTarget = null;
         fastWorldActive = false;
@@ -3104,6 +3256,9 @@ public final class RenderPipeline {
                 // The entity boxes were collected during the world pass; rasterise them now that
                 // the scene depth buffer is complete.
                 motionTexture = motionVectors.render(depthTexture, sourceWidth, sourceHeight);
+                frameGenMotionTexture = motionTexture;
+                frameGenMotionWidth = sourceWidth;
+                frameGenMotionHeight = sourceHeight;
             }
             runComputeTemporal(sourceWidth, sourceHeight, outWidth, outHeight,
                     currentColorTexture, currentColorWidth, currentColorHeight,

@@ -35,6 +35,12 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.IntValue HUD_SCALE_PERCENT;
     public static final ModConfigSpec.BooleanValue SCALE_WHOLE_WINDOW;
 
+    // Frame generation
+    public static final ModConfigSpec.BooleanValue FRAMEGEN_ENABLED;
+    public static final ModConfigSpec.IntValue FRAMEGEN_MULTIPLIER;
+    public static final ModConfigSpec.IntValue FRAMEGEN_MIN_BASE_FPS;
+    public static final ModConfigSpec.BooleanValue FRAMEGEN_DEBUG_OVERLAY;
+
     // MSR2 config
     public static final ModConfigSpec.BooleanValue MSR2_ENABLED;
     public static final ModConfigSpec.BooleanValue MSR2_LANCZOS;
@@ -140,6 +146,35 @@ public final class ModernOptConfig {
                         "sees it (less banding in gradients). It doubles the bandwidth of that buffer; measure",
                         "the cost in your scene. Off by default.")
                 .define("fp16ColorTarget", false);
+        b.pop();
+
+        b.comment("Frame generation.").push("framegen");
+        FRAMEGEN_ENABLED = b.comment(
+                        "Generate up to four displayed frames per real frame.",
+                        "The world is rendered normally at the configured render scale; intermediate",
+                        "frames are reconstructed from the previous and current colour, depth and",
+                        "motion vectors. The HUD and the first-person hand are composited as separate",
+                        "native-resolution layers, so they never warp.",
+                        "Frame generation uses the classic world-only presentation: enabling it turns",
+                        "whole-window off, because the native UI layer needs the real window size.",
+                        "Requires an off-screen world target (render scale below 100% or FXAA/MSAA).")
+                .define("enabled", false);
+        FRAMEGEN_MULTIPLIER = b.comment(
+                        "Frames displayed per real frame: 2x, 3x or 4x.",
+                        "The effective multiplier is capped by the monitor refresh rate and the",
+                        "measured real frame rate. 2x is the quality sweet spot; 3x and 4x ask for",
+                        "more GPU headroom and make reconstruction artefacts more visible.")
+                .defineInRange("multiplier", 2, 2, 4);
+        FRAMEGEN_MIN_BASE_FPS = b.comment(
+                        "Do not generate frames below this real frame rate.",
+                        "Frame generation cannot repair a low base frame rate: it only makes an",
+                        "already smooth image smoother. The default 30 fps is the useful floor for",
+                        "2x on a 60 Hz display; 3x/4x need a faster base frame rate.")
+                .defineInRange("minBaseFps", 30, 15, 120);
+        FRAMEGEN_DEBUG_OVERLAY = b.comment(
+                        "Show real and generated frame counts, the effective multiplier and the",
+                        "last generated-frame cost in the status line.")
+                .define("debugOverlay", false);
         b.pop();
 
         b.comment("MSR2 - experimental temporal upscaler.").push("msr2");

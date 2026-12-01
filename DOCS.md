@@ -30,6 +30,9 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | Shadow map resolution | 512, 1024, 2048, 4096 | Absolute size of the shader pack's shadow map, independent of the render scale. |
 | Dynamic shadow skip | On / Off (default off) | Derive the shadow update interval from the measured FPS. The manual interval is ignored while on. |
 | Shadow updates target | 30-144 per second (default 60) | Desired shadow-map rebuilds per second; the actual rate cannot exceed the frame rate. |
+| Frame generation | On / Off (default off) | Skip the world render on generated frames and reproject the previous real colour, depth and MSR2 vectors into the current camera. The HUD and hand stay native. |
+| Frames per real frame | 2x / 3x / 4x (default 2x) | Displayed frames per real world render. The effective rate is capped by the monitor refresh and the measured real render cost. |
+| Minimum real FPS | 15-120 (default 30) | Disable generation below this real frame rate. |
 | Status overlay | On / Off | FPS, internal resolution, active filter, MSAA level, shadow held ratio and interval. |
 
 Anti-aliasing order is always *world -> SSAA downsample -> reconstruction filter -> FXAA*, so the
@@ -176,6 +179,53 @@ The target doubles the bandwidth of the pre-upscale colour buffer. The buffer is
 one, so the cost is usually small, but it is scene- and GPU-dependent; measure it with the harness
 rather than assuming it is free. The win is image quality: the upscaler reads the same HDR range
 the pack rendered.
+
+### Frame generation
+
+Frame generation is available as an opt-in feature (0.9.0). It uses the same output-resolution
+world image and scene depth that MSR2 already produces, so it works with FSR 1, MSR and MSR2; the
+MSR2 path is the best one because its per-entity motion vectors are used to shift moving objects
+on generated frames.
+
+**What happens on a generated frame:** `LevelRenderer#renderLevel` is cancelled and the previous
+real world image is reprojected into the camera pose of the current frame. The source
+world position is reconstructed from the previous depth buffer, projected through the current
+view-projection and sampled from the previous colour. Two real frames are kept; the older one
+fills areas the newest frame cannot see. Entity motion vectors shift the samples in the direction
+of their last real motion. The HUD and the first-person hand are **not** part of the warp: the hand
+is rendered into a separate native layer and composited over the world, then the HUD is drawn
+directly into that same native frame. Text, crosshair and the held item therefore stay sharp and
+stable.
+
+**Scheduling:** one frame in N is a real world render; the other N-1 frames are generated. N is
+the configured multiplier (2-4). Generation is skipped when:
+
+* there is no completed history yet,
+* the window is in a menu or paused,
+* the real render is slower than the configured minimum FPS,
+* the real render plus the requested multiplier would exceed the monitor refresh rate,
+* the off-screen target has no single-sampled depth (MSAA), or the frame is at 100% without an
+  off-screen target.
+
+Frame generation uses the **world-only** presentation path. Whole-window scaling puts the HUD at
+the internal world resolution, so it cannot provide the native UI layer; enabling frame generation
+temporarily overrides whole-window without writing the setting back to disk.
+
+Limitations are deliberate and documented:
+
+* moving entities are approximate boxes, not per-pixel vectors; particles, translucency and
+  animated water fall back to the current frame or the older source,
+* chunk uploads, shadow-map updates and block-entity animation still happen on real frames,
+* generation pauses for 20 frames after the camera moves or turns, so newly revealed terrain is
+  rendered normally instead of being stretched into the frame; this is a quality-first policy,
+* generated frames use the last real depth, so a slow movement between real frames can still
+  soften the outermost pixels; the older source fills most of them,
+* 2x is the quality sweet spot. 3x/4x are intended for a high-refresh display and a base frame
+  rate that is already close to the refresh rate,
+* generated frames add GPU cost; the feature is not free and cannot repair a low base frame rate.
+
+Config keys are under `[framegen]`: `enabled`, `multiplier` (2-4), `minBaseFps` (15-120) and
+`debugOverlay`. The in-game screen has a **Frame generation** tab with the same controls.
 
 ## How it works
 

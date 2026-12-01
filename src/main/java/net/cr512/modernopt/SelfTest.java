@@ -1217,6 +1217,17 @@ public final class SelfTest {
         if (name.contains("!drs")) {
             ModernOptConfig.MSR2_DYNAMIC_RES.set(true);
         }
+        // Frame generation audit: !fg2, !fg3 or !fg4. Every other state keeps it
+        // off so a normal benchmark run is byte-for-byte comparable with 0.8.5.
+        boolean frameGen = name.contains("!fg");
+        System.setProperty("modernopt.bench.forceFramegen", frameGen ? "true" : "false");
+        ModernOptConfig.FRAMEGEN_ENABLED.set(frameGen);
+        if (frameGen) {
+            int fgIndex = name.indexOf("!fg");
+            int multiplier = digits(name.substring(fgIndex + 3));
+            ModernOptConfig.FRAMEGEN_MULTIPLIER.set(Math.max(2, Math.min(4,
+                    multiplier >= 2 ? multiplier : 2)));
+        }
         // Audit-only sharpness override: isolates reconstruction quality from the RCAS stage.
         int sharpIndex = name.indexOf("!sharp");
         if (sharpIndex >= 0 && !"OFF".equals(mode)) {

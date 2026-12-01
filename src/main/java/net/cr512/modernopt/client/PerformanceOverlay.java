@@ -75,6 +75,19 @@ public final class PerformanceOverlay {
                 .append(Math.round(shadows.heldShare() * 100.0))
                 .append("%) i=")
                 .append(shadows.interval());
+        if (ModernOptSettings.frameGenEnabled()) {
+            builder.append(" | FG ")
+                    .append(net.cr512.modernopt.framegen.FrameGenPipeline.effectiveMultiplierLastPresent())
+                    .append('x');
+            if (ModernOptSettings.frameGenDebugOverlay()) {
+                builder.append(" (")
+                        .append(net.cr512.modernopt.framegen.FrameGenPipeline.generatedFramesLastPresent())
+                        .append(" gen, ")
+                        .append(String.format(java.util.Locale.ROOT, "%.1f", 
+                                net.cr512.modernopt.framegen.FrameGenPipeline.generatedCostMs()))
+                        .append(" ms present)");
+            }
+        }
 
         // The caller runs after the HUD has been submitted, so a flush here is cheap and makes
         // the line independent of whatever the HUD left in the shared buffer source.

@@ -35,12 +35,19 @@ public abstract class WindowMixin {
         return override > 0 ? override : original;
     }
 
-    /** Presents the whole-window-scaled frame just before the back buffer is swapped. */
+    /**
+     * Presents frame-generated or whole-window frames just before the back buffer
+     * is swapped. Frame generation draws the real frame itself after the generated
+     * ones, so the vanilla swap still presents the real image last.
+     */
     @Inject(method = "updateDisplay()V", at = @At("HEAD"))
     private void modernopt$presentWholeWindow(CallbackInfo callbackInfo) {
         net.cr512.modernopt.render.GpuProfiler.beginPresent();
         net.cr512.modernopt.render.GpuProfiler.begin(net.cr512.modernopt.render.GpuProfiler.PRESENT);
-        RenderPipeline.endWholeWindowFrame();
+        if (!net.cr512.modernopt.framegen.FrameGenPipeline.present(
+                net.minecraft.client.Minecraft.getInstance())) {
+            RenderPipeline.endWholeWindowFrame();
+        }
     }
 
     /** Records the swap wait, which is CPU wall time rather than a GPU timestamp. */

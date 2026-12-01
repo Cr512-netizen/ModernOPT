@@ -45,10 +45,15 @@ public final class ShaderLibrary {
     // MSR2 spatial fallback shader (the temporal pass is a raw compute program)
     public final ShaderInstance msrSpatial;
 
+    /** Frame generation interpolation pass. */
+    public final ShaderInstance frameGen;
+    /** Copies scene depth into the filterable history target. */
+    public final ShaderInstance frameGenDepth;
+
     private ShaderLibrary(ShaderInstance bilinear, ShaderInstance nearest, ShaderInstance soft,
                           ShaderInstance box, ShaderInstance fxaa, ShaderInstance easu, ShaderInstance rcas,
                           ShaderInstance blit, ShaderInstance lanczos, ShaderInstance temporal,
-                          ShaderInstance msrSpatial) {
+                          ShaderInstance msrSpatial, ShaderInstance frameGen, ShaderInstance frameGenDepth) {
         this.bilinear = bilinear;
         this.nearest = nearest;
         this.soft = soft;
@@ -60,6 +65,8 @@ public final class ShaderLibrary {
         this.lanczos = lanczos;
         this.temporal = temporal;
         this.msrSpatial = msrSpatial;
+        this.frameGen = frameGen;
+        this.frameGenDepth = frameGenDepth;
     }
 
     public static ShaderLibrary load(ResourceProvider resources) throws IOException {
@@ -90,6 +97,25 @@ public final class ShaderLibrary {
                     throwable);
         }
 
+        // Frame generation is optional: a failure must leave every other mode working.
+        ShaderInstance frameGen = null;
+        ShaderInstance frameGenDepth = null;
+        try {
+            frameGen = create(resources, "framegen");
+            frameGenDepth = create(resources, "framegen_depth");
+        } catch (Throwable throwable) {
+            if (frameGen != null) {
+                frameGen.close();
+                frameGen = null;
+            }
+            if (frameGenDepth != null) {
+                frameGenDepth.close();
+                frameGenDepth = null;
+            }
+            ModernOPT.LOG.error("[ModernOPT] frame generation shaders failed to compile, frame generation disabled",
+                    throwable);
+        }
+
         return new ShaderLibrary(
                 create(resources, "bilinear"),
                 create(resources, "nearest"),
@@ -101,7 +127,9 @@ public final class ShaderLibrary {
                 create(resources, "blit"),
                 lanczos,
                 temporal,
-                msrSpatial);
+                msrSpatial,
+                frameGen,
+                frameGenDepth);
     }
 
     private static ShaderInstance create(ResourceProvider resources, String name) throws IOException {
@@ -127,6 +155,12 @@ public final class ShaderLibrary {
         if (this.msrSpatial != null) {
             this.msrSpatial.close();
         }
+        if (this.frameGen != null) {
+            this.frameGen.close();
+        }
+        if (this.frameGenDepth != null) {
+            this.frameGenDepth.close();
+        }
     }
 
     /** True when the temporal accumulation pass is available. */
@@ -142,6 +176,11 @@ public final class ShaderLibrary {
     /** True when the generic Lanczos reconstruction shader is available. */
     public boolean hasLanczos() {
         return isProgram(this.lanczos);
+    }
+
+    /** True when both frame generation shaders are linked. */
+    public boolean hasFrameGen() {
+        return isProgram(this.frameGen) && isProgram(this.frameGenDepth);
     }
 
     /**
@@ -348,6 +387,60 @@ public final class ShaderLibrary {
 
         shader.clear();
         GlStateManager._colorMask(true, true, true, false);
+    }
+
+    /**
+     * Draws one frame generation pass. The caller owns the destination framebuffer
+     * and its viewport; this method only binds textures, uploads the pose and submits
+     * the full-screen quad.
+     */
+    public static void drawFrameGen(ShaderInstance shader,
+                                    int previousColor, int currentColor,
+                                    int previousDepth, int currentDepth,
+                                    int motion, int ui, int viewmodel,
+                                    Matrix4f previousInverseViewProjection,
+                                    Matrix4f currentInverseViewProjection,
+                                    Matrix4f previousViewProjection,
+                                    Matrix4f intermediateViewProjection,
+                                    int mode, float depthThreshold, float motionScale,
+                                    boolean motionValid, boolean uiValid,
+                                    boolean viewmodelValid, boolean depthValid) {
+        RenderSystem.assertOnRenderThread();
+
+        shader.setSampler("PrevColor", previousColor);
+        shader.setSampler("CurColor", currentColor);
+        shader.setSampler("PrevDepth", previousDepth);
+        shader.setSampler("CurDepth", currentDepth);
+        shader.setSampler("Motion", motion);
+        shader.setSampler("Ui", ui);
+        shader.setSampler("Viewmodel", viewmodel);
+
+        setMatrix(shader, "PrevInvVP", previousInverseViewProjection);
+        setMatrix(shader, "CurInvVP", currentInverseViewProjection);
+        setMatrix(shader, "PrevVP", previousViewProjection);
+        setMatrix(shader, "MidVP", intermediateViewProjection);
+
+        Uniform params = shader.getUniform("Params");
+        if (params != null) {
+            params.set((float) mode, depthThreshold, 0.0F, motionScale);
+        }
+        Uniform valid = shader.getUniform("Valid");
+        if (valid != null) {
+            valid.set(motionValid ? 1.0F : 0.0F, uiValid ? 1.0F : 0.0F,
+                    viewmodelValid ? 1.0F : 0.0F, depthValid ? 1.0F : 0.0F);
+        }
+
+        shader.apply();
+
+        BufferBuilder buffer = RenderSystem.renderThreadTesselator()
+                .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
+        buffer.addVertex(0.0F, 0.0F, 0.0F);
+        buffer.addVertex(1.0F, 0.0F, 0.0F);
+        buffer.addVertex(1.0F, 1.0F, 0.0F);
+        buffer.addVertex(0.0F, 1.0F, 0.0F);
+        BufferUploader.draw(buffer.buildOrThrow());
+
+        shader.clear();
     }
 
     private static void setFloat2(ShaderInstance shader, String name, float x, float y) {

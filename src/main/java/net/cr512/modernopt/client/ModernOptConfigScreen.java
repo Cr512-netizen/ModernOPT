@@ -24,7 +24,8 @@ import net.minecraft.network.chat.Component;
 /**
  * ModernOPT options screen, reachable from the keybind and from the Sodium options page.
  *
- * <p>The screen is split into three tabs: upscaling, anti-aliasing and shadows. Each tab uses
+ * <p>The screen is split into four tabs: upscaling, anti-aliasing, frame generation and
+ * shadows. Each tab uses
  * the same two-column layout and scrolls when it does not fit, so the controls stay reachable on
  * small GUI scales. Values are read from the live config after a refresh, so changes made from
  * the Sodium page are reflected here and vice versa.</p>
@@ -39,6 +40,7 @@ public class ModernOptConfigScreen extends Screen {
     private enum Tab {
         UPSCALING("modernopt.tab.upscaling"),
         ANTIALIASING("modernopt.tab.antialiasing"),
+        FRAMEGEN("modernopt.tab.framegen"),
         SHADOWS("modernopt.tab.shadows");
 
         private final String key;
@@ -98,6 +100,7 @@ public class ModernOptConfigScreen extends Screen {
         switch (this.tab) {
             case UPSCALING -> buildUpscalingTab();
             case ANTIALIASING -> buildAntialiasingTab();
+            case FRAMEGEN -> buildFrameGenTab();
             case SHADOWS -> buildShadowsTab();
         }
 
@@ -387,6 +390,43 @@ public class ModernOptConfigScreen extends Screen {
                     ModernOptSettings.refresh();
                 },
                 value -> value == 1 ? "on" : "off"));
+    }
+
+    private void buildFrameGenTab() {
+        addLeft(CycleButton.onOffBuilder(ModernOptSettings.frameGenEnabled())
+                .create(0, 0, COLUMN_WIDTH, 20,
+                        Component.translatable("modernopt.option.frameGenEnabled"),
+                        (button, value) -> {
+                            ModernOptConfig.FRAMEGEN_ENABLED.set(value);
+                            ModernOptSettings.refresh();
+                            this.rebuildWidgets();
+                        }));
+
+        addLeft(new IntSlider(0, 0, COLUMN_WIDTH, 20,
+                Component.translatable("modernopt.option.frameGenMultiplier"), 2, 4,
+                ModernOptSettings.frameGenMultiplier(),
+                value -> {
+                    ModernOptConfig.FRAMEGEN_MULTIPLIER.set(value);
+                    ModernOptSettings.refresh();
+                },
+                value -> value + "x"));
+
+        addRight(new IntSlider(0, 0, COLUMN_WIDTH, 20,
+                Component.translatable("modernopt.option.frameGenMinFps"), 15, 120,
+                ModernOptSettings.frameGenMinBaseFps(),
+                value -> {
+                    ModernOptConfig.FRAMEGEN_MIN_BASE_FPS.set(value);
+                    ModernOptSettings.refresh();
+                },
+                value -> value + " fps"));
+
+        addRight(CycleButton.onOffBuilder(ModernOptSettings.frameGenDebugOverlay())
+                .create(0, 0, COLUMN_WIDTH, 20,
+                        Component.translatable("modernopt.option.frameGenDebug"),
+                        (button, value) -> {
+                            ModernOptConfig.FRAMEGEN_DEBUG_OVERLAY.set(value);
+                            ModernOptSettings.refresh();
+                        }));
     }
 
     private void buildShadowsTab() {
