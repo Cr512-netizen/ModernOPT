@@ -609,7 +609,8 @@ public final class RenderPipeline {
             }
             if (Boolean.getBoolean("modernopt.bench")) {
                 ModernOPT.LOG.info("[BENCH][SHADOW] interval={} fps={} target={}/s dynamic={}",
-                        shadowInterval, Minecraft.getInstance().getFps(),
+                        shadowInterval, Math.round(
+                                net.cr512.modernopt.framegen.FrameGenPipeline.realFps()),
                         ModernOptSettings.shadowTargetUpdates(),
                         ModernOptSettings.shadowDynamicSkip());
             }
@@ -1357,7 +1358,8 @@ public final class RenderPipeline {
             shadowDynamicInterval = 0.0;
             return;
         }
-        int fps = Minecraft.getInstance().getFps();
+        int fps = Math.max(1, (int) Math.round(
+                net.cr512.modernopt.framegen.FrameGenPipeline.realFps()));
         if (fps <= 0) {
             // No measurement yet: keep drawing every frame rather than holding a map for an
             // arbitrary configured interval.

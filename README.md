@@ -42,7 +42,9 @@ Shader packs and the optional video-settings integration are supported but not r
 - **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
   sweet spot; 3x/4x need a base frame rate closer to the monitor refresh rate. The HUD and hand
   stay at the real-frame rate; whole-window is temporarily replaced by the world-only layout
-  while it is on. Generation is forced off below 40 real FPS.
+  while it is on. Generation is forced off below 40 real FPS. Sodium Extra, F3 and the ModernOPT
+  overlay show the generated rate by default; turn off **Show generated FPS** to see the real
+  game rate instead.
 
 ## Documentation
 
@@ -53,11 +55,12 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.1** - frame generation with temporal interpolation. Every frame still renders the world
-normally; in-between frames are interpolated from the previous and current real colour, depth and
-MSR2 entity motion vectors. The HUD and first-person hand stay at the real-frame rate. Generation
-is forced off below 40 real FPS. Supports 2x, 3x and 4x; 2x is the quality sweet spot. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.1).
+**0.9.2** - frame generation with temporal interpolation and generated-FPS reporting. Every
+frame still renders the world normally; in-between frames are interpolated from the previous and
+current real colour, depth and MSR2 entity motion vectors. The HUD and first-person hand stay at
+the real-frame rate. Generation is forced off below 40 real FPS. Sodium Extra, F3 and the
+ModernOPT overlay can show the generated rate (`reportDisplayedFps`, on by default). See the
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.2).
 
 ## License
 

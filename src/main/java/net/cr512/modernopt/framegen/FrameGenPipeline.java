@@ -66,6 +66,9 @@ public final class FrameGenPipeline {
     private static int lastEffectiveMultiplier = 1;
     private static double lastGeneratedCostMs;
 
+    private static long lastGameFrameNanos;
+    private static double smoothedGameFrameNanos;
+
     private static boolean loggedActive;
     private static boolean loggedFailure;
 
@@ -83,10 +86,41 @@ public final class FrameGenPipeline {
 
     /** Resets per-frame state at the start of a world frame. History survives. */
     public static void beginFrame() {
+        long now = System.nanoTime();
+        if (lastGameFrameNanos != 0L) {
+            long delta = now - lastGameFrameNanos;
+            if (delta > 0L && delta < 1_000_000_000L) {
+                smoothedGameFrameNanos = smoothedGameFrameNanos == 0.0D
+                        ? delta : smoothedGameFrameNanos * 0.85D + delta * 0.15D;
+            }
+        }
+        lastGameFrameNanos = now;
         frameArmed = false;
         uiActive = false;
         uiReady = false;
         pendingPoseValid = false;
+    }
+
+    /** Real game frame rate, independent of generated presentations. */
+    public static double realFps() {
+        return smoothedGameFrameNanos > 0.0D ? 1.0e9 / smoothedGameFrameNanos : 0.0D;
+    }
+
+    /**
+     * Reported FPS for Minecraft's counter. Sodium Extra, F3 and ModernOPT's
+     * overlay all read this value; when frame generation is active it is the
+     * presented frame rate, otherwise it is the measured real frame rate.
+     */
+    public static int reportedFps(int original) {
+        if (!isRequested() || !ModernOptSettings.frameGenReportFps()) {
+            return original;
+        }
+        double real = realFps();
+        if (real <= 0.0D) {
+            return original;
+        }
+        int multiplier = Math.max(1, lastEffectiveMultiplier);
+        return Math.max(original, (int) Math.round(real * multiplier));
     }
 
     /** True when the user asked for frame generation and the shaders are available. */
@@ -267,7 +301,7 @@ public final class FrameGenPipeline {
             return false;
         }
         Frame previous = validFrames >= 2 ? FRAMES[(currentSlot + 1) & 1] : current;
-        int generated = generatedFrameCount(minecraft);
+        int generated = generatedFrameCount();
         long generatedStart = System.nanoTime();
 
         try {
@@ -338,9 +372,9 @@ public final class FrameGenPipeline {
         }
     }
 
-    private static int generatedFrameCount(Minecraft minecraft) {
+    private static int generatedFrameCount() {
         int multiplier = Math.max(2, Math.min(4, ModernOptSettings.frameGenMultiplier()));
-        int fps = Math.max(1, minecraft.getFps());
+        int fps = Math.max(1, (int) Math.round(realFps()));
         // Hard lower bound: never generate below 40 real FPS.
         if (fps < 40) {
             return 0;
@@ -528,6 +562,8 @@ public final class FrameGenPipeline {
         pendingPoseValid = false;
         uiActive = false;
         uiReady = false;
+        lastGameFrameNanos = 0L;
+        smoothedGameFrameNanos = 0.0D;
         validFrames = 0;
         currentSlot = -1;
         lastGeneratedFrames = 0;

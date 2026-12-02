@@ -40,6 +40,7 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.IntValue FRAMEGEN_MULTIPLIER;
     public static final ModConfigSpec.IntValue FRAMEGEN_MIN_BASE_FPS;
     public static final ModConfigSpec.BooleanValue FRAMEGEN_DEBUG_OVERLAY;
+    public static final ModConfigSpec.BooleanValue FRAMEGEN_REPORT_FPS;
 
     // MSR2 config
     public static final ModConfigSpec.BooleanValue MSR2_ENABLED;
@@ -175,6 +176,13 @@ public final class ModernOptConfig {
                         "Show real and generated frame counts, the effective multiplier and the",
                         "last generated-frame cost in the status line.")
                 .define("debugOverlay", false);
+        FRAMEGEN_REPORT_FPS = b.comment(
+                        "Report the presented (generated) frame rate through Minecraft's FPS",
+                        "counter while frame generation is active.",
+                        "Sodium Extra, the F3 screen and ModernOPT's own overlay read that counter,",
+                        "so they show the doubled/tripled number instead of the real game frame rate.",
+                        "Turn this off to keep every FPS display on the real game frame rate.")
+                .define("reportDisplayedFps", true);
         b.pop();
 
         b.comment("MSR2 - experimental temporal upscaler.").push("msr2");

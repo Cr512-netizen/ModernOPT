@@ -218,8 +218,12 @@ Limitations are deliberate and documented:
 * the benchmark log now reports both the game frame rate (`avgFps`) and the presented frame rate
   (`displayedFps`), because generated frames do not increase Minecraft's own game FPS counter.
 
-Config keys are under `[framegen]`: `enabled`, `multiplier` (2-4), `minBaseFps` (40-120) and
-`debugOverlay`. The in-game screen has a **Frame generation** tab with the same controls.
+Config keys are under `[framegen]`: `enabled`, `multiplier` (2-4), `minBaseFps` (40-120),
+`debugOverlay` and `reportDisplayedFps`. The last one is on by default: ModernOPT reports the
+presented frame rate through `Minecraft#getFps`, so Sodium Extra, the F3 screen and the ModernOPT
+overlay show the generated rate while frame generation is active. Turn it off to keep every FPS
+display on the real game frame rate. The benchmark JSON always contains both `avgFps` (game) and
+`displayedFps` (presented).
 
 ## How it works
 

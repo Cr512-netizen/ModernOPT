@@ -427,6 +427,14 @@ public class ModernOptConfigScreen extends Screen {
                             ModernOptConfig.FRAMEGEN_DEBUG_OVERLAY.set(value);
                             ModernOptSettings.refresh();
                         }));
+
+        addRight(CycleButton.onOffBuilder(ModernOptSettings.frameGenReportFps())
+                .create(0, 0, COLUMN_WIDTH, 20,
+                        Component.translatable("modernopt.option.frameGenReportFps"),
+                        (button, value) -> {
+                            ModernOptConfig.FRAMEGEN_REPORT_FPS.set(value);
+                            ModernOptSettings.refresh();
+                        }));
     }
 
     private void buildShadowsTab() {

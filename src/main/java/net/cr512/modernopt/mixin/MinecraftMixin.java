@@ -32,4 +32,10 @@ public abstract class MinecraftMixin {
         RenderTarget world = RenderPipeline.redirectedWorldTarget();
         return world != null ? world : original;
     }
+
+    /** Lets Sodium Extra, F3 and other FPS displays show the presented FG rate. */
+    @ModifyReturnValue(method = "getFps()I", at = @At("RETURN"))
+    private int modernopt$frameGenFps(int original) {
+        return net.cr512.modernopt.framegen.FrameGenPipeline.reportedFps(original);
+    }
 }
