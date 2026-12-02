@@ -62,9 +62,6 @@ public final class FrameGenPipeline {
     private static int dummyTexture;
     private static boolean frameArmed;
 
-    private static long realFrameStartNanos;
-    private static long lastRealRenderNanos;
-
     private static int lastGeneratedFrames;
     private static int lastEffectiveMultiplier = 1;
     private static double lastGeneratedCostMs;
@@ -104,11 +101,6 @@ public final class FrameGenPipeline {
     private static boolean shadersReady() {
         ShaderLibrary library = library();
         return library != null && library.hasFrameGen();
-    }
-
-    /** Marks the start of a real world frame, used to measure the base frame rate. */
-    public static void noteRealFrameStart() {
-        realFrameStartNanos = System.nanoTime();
     }
 
     /**
@@ -165,10 +157,6 @@ public final class FrameGenPipeline {
             copyMotion(library, frame, motionTexture, motionWidth, motionHeight);
             frame.pose.copyFrom(pendingPose);
             frame.capturedNanos = System.nanoTime();
-            if (realFrameStartNanos != 0L) {
-                lastRealRenderNanos = Math.max(1L, frame.capturedNanos - realFrameStartNanos);
-                realFrameStartNanos = 0L;
-            }
             frame.valid = true;
             frame.motionValid = motionTexture > 0;
             currentSlot = nextSlot;
@@ -540,8 +528,6 @@ public final class FrameGenPipeline {
         pendingPoseValid = false;
         uiActive = false;
         uiReady = false;
-        realFrameStartNanos = 0L;
-        lastRealRenderNanos = 0L;
         validFrames = 0;
         currentSlot = -1;
         lastGeneratedFrames = 0;

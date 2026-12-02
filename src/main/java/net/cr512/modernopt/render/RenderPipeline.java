@@ -588,7 +588,6 @@ public final class RenderPipeline {
         // Fast settings cache - only refresh when actually changed
         cacheSettings();
 
-        net.cr512.modernopt.framegen.FrameGenPipeline.noteRealFrameStart();
         updateShadowEffectiveInterval();
         // Detection alone does not compile the program: the first switch to MSR2 after launch
         // used to fall through to the spatial fallback until a resource reload. Load it here.
