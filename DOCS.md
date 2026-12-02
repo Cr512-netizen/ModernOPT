@@ -433,7 +433,8 @@ mobs, flowers and contraptions.
 * `F9` cycles the upscaler in game and shows the new mode in the action bar. Use it when a menu
   pauses the world or to compare filters without leaving the game.
 
-The full screen is split into **Upscaling**, **Anti-aliasing** and **Shadows** tabs. Closing the
+The full screen is split into **Upscaling**, **Anti-aliasing**, **Frame generation** and **Shadows**
+tabs. Closing the
 screen rebuilds ModernOPT's shader programs from the current resource tree and resets the temporal
 histories, so an upscaler or Lanczos change applies without F3+T. A shadow-map resolution change
 also reloads the shader pack once. Every effective upscaler change is logged as
@@ -530,6 +531,24 @@ itself with a single warning.
 
 The full profile line reports both the drawn-frame cost and the amortized value, and the overlay
 shows `shadows held N/M (%) i=N`. With interval 1 the pass is still timed and counted as drawn.
+
+### Particle render distance
+
+`particles.renderDistance` (8-256 blocks, default 64) and the **Particle render distance** slider
+skip particles whose position is farther from the camera than the configured distance. The check
+runs at the particle submission call, before `Particle#render` builds vertices, so a culled particle
+costs only a position read and a squared-distance compare. It uses raw particle coordinates through
+an accessor, not `getPos()`, so it does not allocate a `Vec3` per particle.
+
+The setting is client-side only. It does not change server-side particle spawning, simulation,
+counts or hit effects; it only stops distant particles from being submitted to the GPU. Particles
+that are already outside the view frustum are unaffected. The default of 64 blocks keeps visible
+atmosphere and combat effects while cutting the vertex load of large explosions, farms and weather
+scenes; lower it to 32 for a noticeable saving in particle-heavy areas, or raise it to 128-256 if
+long-range effects matter more than the particle pass cost.
+
+The wrap is applied to both `ParticleEngine.render` overloads and works alongside Sodium and Iris.
+It is disabled when the mod's master switch is off, so vanilla behaviour is restored immediately.
 
 ## Building
 

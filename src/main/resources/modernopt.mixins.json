@@ -11,6 +11,8 @@
     "GlStateManagerMixin",
     "MinecraftAccessor",
     "MinecraftMixin",
+    "ParticleAccessor",
+    "ParticleEngineMixin",
     "ScreenshotMixin",
     "WindowMixin"
   ],

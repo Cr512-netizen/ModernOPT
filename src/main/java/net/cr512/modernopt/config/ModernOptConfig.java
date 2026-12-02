@@ -42,6 +42,9 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.BooleanValue FRAMEGEN_DEBUG_OVERLAY;
     public static final ModConfigSpec.BooleanValue FRAMEGEN_REPORT_FPS;
 
+    // Particles
+    public static final ModConfigSpec.IntValue PARTICLE_RENDER_DISTANCE;
+
     // MSR2 config
     public static final ModConfigSpec.BooleanValue MSR2_ENABLED;
     public static final ModConfigSpec.BooleanValue MSR2_LANCZOS;
@@ -130,6 +133,17 @@ public final class ModernOptConfig {
                         "A 0.25 step is adopted only when the current rate is more than 12% off target,",
                         "so small FPS noise does not flap the cadence.")
                 .defineInRange("targetUpdates", 60, 30, 144);
+        b.pop();
+
+        b.comment("Particle rendering.").push("particles");
+        PARTICLE_RENDER_DISTANCE = b.comment(
+                        "Maximum distance in blocks at which particles are rendered.",
+                        "Particles farther from the camera are skipped during the particle pass.",
+                        "This does not change server-side particle spawning or simulation; it only",
+                        "removes distant visual particles and reduces the particle vertex load.",
+                        "Vanilla has no client-side distance cap, so busy scenes can spend a lot of",
+                        "time drawing particles that are barely visible. Default 64 blocks.")
+                .defineInRange("renderDistance", 64, 8, 256);
         b.pop();
 
         b.comment("Anti-aliasing.").push("antialiasing");

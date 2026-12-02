@@ -36,6 +36,9 @@ public final class ModernOptSettings {
     private static volatile boolean frameGenDebugOverlay = false;
     private static volatile boolean frameGenReportFps = true;
 
+    // Particles
+    private static volatile int particleRenderDistance = 64;
+
     // MSR2 settings
     private static volatile boolean msr2Enabled = false;
     private static volatile boolean msr2Lanczos = true;
@@ -86,6 +89,7 @@ public final class ModernOptSettings {
         frameGenMinBaseFps = ModernOptConfig.FRAMEGEN_MIN_BASE_FPS.get();
         frameGenDebugOverlay = ModernOptConfig.FRAMEGEN_DEBUG_OVERLAY.get();
         frameGenReportFps = ModernOptConfig.FRAMEGEN_REPORT_FPS.get();
+        particleRenderDistance = ModernOptConfig.PARTICLE_RENDER_DISTANCE.get();
 
         // MSR2 is selected by the upscaler dropdown; the old boolean is kept only so existing
         // config files do not fail validation. It no longer overrides another upscaler.
@@ -217,6 +221,11 @@ public final class ModernOptSettings {
 
     public static boolean frameGenReportFps() {
         return frameGenReportFps;
+    }
+
+    /** Maximum distance in blocks at which particles are submitted for rendering. */
+    public static int particleRenderDistance() {
+        return particleRenderDistance;
     }
 
     // MSR2 getters

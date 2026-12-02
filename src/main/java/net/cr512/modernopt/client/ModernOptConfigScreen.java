@@ -234,6 +234,18 @@ public class ModernOptConfigScreen extends Screen {
                             ModernOptSettings.refresh();
                         }));
 
+        IntSlider particleDistance = new IntSlider(0, 0, COLUMN_WIDTH, 20,
+                Component.translatable("modernopt.option.particleDistance"), 8, 256,
+                ModernOptSettings.particleRenderDistance(),
+                value -> {
+                    ModernOptConfig.PARTICLE_RENDER_DISTANCE.set(value);
+                    ModernOptSettings.refresh();
+                },
+                value -> value + " blocks");
+        particleDistance.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.particleDistance.tooltip")));
+        addLeft(particleDistance);
+
         addLeft(CycleButton.onOffBuilder(ModernOptSettings.scaleWholeWindow())
                 .create(0, 0, COLUMN_WIDTH, 20, Component.translatable("modernopt.option.scaleWholeWindow"),
                         (button, value) -> {

@@ -22,6 +22,9 @@ rendering.
   stay at the real-frame rate, so they never warp. Uses the world-only presentation path.
 - **Native HUD** when whole-window is off; whole-window mode scales the HUD with the world.
 - **MSAA, SSAA and FXAA** options, with sensible fallbacks when a shader pack owns the pipeline.
+- **Particle render distance** (8-256 blocks, default 64): distant particles are skipped before
+  their vertices are built, which cuts the particle pass cost in busy scenes without changing
+  server-side spawning or simulation.
 
 ## Install
 
@@ -39,6 +42,8 @@ Shader packs and the optional video-settings integration are supported but not r
 - **MSR2 jitter:** disable TAA in the shader pack, then use **Quality 67 % jitter (TAA off)**.
 - **Native HUD:** turn **Whole-window** off and keep **HUD resolution** at 100 %.
 - **Shadows:** enable **Dynamic shadow skip** and set the target between 30 and 144 updates/s.
+- **Particles:** lower **Particle render distance** on the Upscaling tab if a busy scene is
+  particle-bound. 64 blocks is a good default; 32 is noticeably cheaper.
 - **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
   sweet spot; 3x/4x need a base frame rate closer to the monitor refresh rate. The HUD and hand
   stay at the real-frame rate; whole-window is temporarily replaced by the world-only layout
@@ -55,14 +60,12 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.3** - frame generation with temporal interpolation, generated-FPS reporting and loading
-optimisations. Every frame still renders the world normally; in-between frames are interpolated
-from the previous and current real colour, depth and MSR2 entity motion vectors. The HUD and
-first-person hand stay at the real-frame rate. Generation is forced off below 40 real FPS.
-Sodium Extra, F3 and the ModernOPT overlay can show the generated rate (`reportDisplayedFps`, on
-by default). Frame-generation shaders are compiled lazily, and history targets are reused across
-world loads, shader reloads and settings changes instead of being destroyed and reallocated. See
-the [release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.3).
+**0.9.4** - particle render distance. A new `particles.renderDistance` setting (8-256 blocks,
+default 64) and a **Particle render distance** slider skip distant particles before their vertex
+data is built. This reduces the particle pass cost in busy scenes while leaving server-side
+spawning and simulation untouched. The 0.9.2 generated-FPS reporting and 0.9.3 loading
+optimisations are included. See the
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.4).
 
 ## License
 
