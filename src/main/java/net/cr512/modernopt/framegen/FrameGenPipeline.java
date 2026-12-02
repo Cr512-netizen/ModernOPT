@@ -25,23 +25,22 @@ import org.lwjgl.opengl.GL30C;
 /**
  * Frame generation for ModernOPT.
  *
- * <p>The renderer already produces a native-resolution world image from the
- * scaled target. This pipeline keeps the last two completed world frames, their
- * depth buffers, the MSR2 entity motion vectors and the camera poses. On a
- * generated frame the world pass is skipped entirely: the previous real frame
- * is reprojected into the current camera pose. The first-person hand is
- * rendered into a native layer and composited over the world; the HUD is then
- * drawn directly into that same native frame, so neither layer is ever warped.
- * The result is a cheap presented frame without a second world render.</p>
+ * <p>Every game frame still renders the world normally. The pipeline keeps the
+ * two most recent completed world frames, their depth buffers, the MSR2 entity
+ * motion vectors and the camera poses. At presentation time it inserts one or
+ * more frames between the previous and current real frames by reprojecting both
+ * sources to the intermediate camera pose and blending them.</p>
+ *
+ * <p>The HUD and first-person hand are not interpolated. The real frame is
+ * completed exactly as vanilla renders it (world + hand + HUD); generated frames
+ * use the current real frame's interface pixels as an overlay, identified by
+ * comparing it with the clean world image. This keeps text and the held item
+ * stable without a separate transparent UI target.</p>
  *
  * <p>Frame generation intentionally uses the classic world-only presentation
  * path. Whole-window scaling puts the HUD at the internal world resolution, so
- * it cannot provide the native, unwarped UI layer this feature needs.
- * {@link RenderPipeline} therefore forces world-only while frame generation is
- * active; the player's whole-window setting is not written back to disk.</p>
- *
- * <p>All work happens on the render thread and stays on the GPU. No pixels are
- * read back to the CPU.</p>
+ * {@link RenderPipeline} temporarily overrides it while frame generation is
+ * active; the player's setting is not written back to disk.</p>
  */
 public final class FrameGenPipeline {
 
@@ -54,23 +53,15 @@ public final class FrameGenPipeline {
 
     private static final Pose pendingPose = new Pose();
     private static boolean pendingPoseValid;
-    private static boolean generatedThisFrame;
-    private static int frameCounter;
-    /** Real frames to render after a camera movement before generating again. */
-    private static int motionPauseFrames;
 
-    private static RenderTarget viewmodelTarget;
-    /** Native frame the GUI draws into; it already contains world + hand. */
+    /** Native final frame: world + hand + HUD for the current real frame. */
     private static RenderTarget presentTarget;
     private static boolean uiActive;
     private static boolean uiReady;
-    private static boolean viewmodelActive;
-    private static boolean viewmodelReady;
 
     private static int dummyTexture;
     private static boolean frameArmed;
-    private static long lastRealCaptureNanos;
-    private static long lastRealFrameIntervalNanos;
+
     private static long realFrameStartNanos;
     private static long lastRealRenderNanos;
 
@@ -81,25 +72,23 @@ public final class FrameGenPipeline {
     private static boolean loggedActive;
     private static boolean loggedFailure;
 
+    private static final Matrix4f scratchProjection = new Matrix4f();
+    private static final Matrix4f scratchView = new Matrix4f();
+    private static final Matrix4f scratchViewProjection = new Matrix4f();
+    private static final Quaternionf scratchRotation = new Quaternionf();
 
     private FrameGenPipeline() {
     }
 
     // ------------------------------------------------------------------
-    // Frame lifecycle
+    // Real-frame lifecycle
     // ------------------------------------------------------------------
 
     /** Resets per-frame state at the start of a world frame. History survives. */
     public static void beginFrame() {
-        if (motionPauseFrames > 0) {
-            motionPauseFrames--;
-        }
         frameArmed = false;
-        generatedThisFrame = false;
         uiActive = false;
-        viewmodelActive = false;
         uiReady = false;
-        viewmodelReady = false;
         pendingPoseValid = false;
     }
 
@@ -117,89 +106,7 @@ public final class FrameGenPipeline {
         return library != null && library.hasFrameGen();
     }
 
-    /**
-     * Decides whether this world frame is generated instead of rendered.
-     *
-     * <p>One frame in {@code multiplier} is a real world render; the rest are
-     * reprojected. The decision is skipped when there is no history, when the
-     * native layers are not ready, in menus and below the configured real frame
-     * rate floor.</p>
-     */
-    public static boolean beginGeneratedFrame(Minecraft minecraft) {
-        if (minecraft == null || !isRequested() || !shadersReady()
-                || validFrames == 0 || presentTarget == null || viewmodelTarget == null) {
-            return false;
-        }
-        if (minecraft.screen != null || minecraft.isPaused() || minecraft.noRender) {
-            return false;
-        }
-        if (minecraft.getWindow().getWidth() != width
-                || minecraft.getWindow().getHeight() != height) {
-            // A resize invalidates the history and the native layer sizes.
-            return false;
-        }
-        int period = Math.max(2, Math.min(4, ModernOptSettings.frameGenMultiplier()));
-        lastEffectiveMultiplier = period;
-        frameCounter++;
-        if (frameCounter % period == 0) {
-            // This is a real world render. The capture at the end of the frame
-            // refreshes the history for the generated frames that follow.
-            return false;
-        }
-        if (motionPauseFrames > 0) {
-            return false;
-        }
-        if (!Boolean.getBoolean("modernopt.bench.forceFramegen")
-                && lastRealRenderNanos > 0L) {
-            double rawRealFps = 1.0e9 / lastRealRenderNanos;
-            if (rawRealFps < ModernOptSettings.frameGenMinBaseFps()) {
-                // A generated frame after a slow real frame is a stale image, not
-                // smoothness. Let the real renderer catch up instead.
-                return false;
-            }
-            // The measured value covers world + upscale; add a margin for the
-            // hand/HUD and presentation work that every frame still pays. Only
-            // generate when the display can actually show the extra frames: 60
-            // real FPS on 60 Hz has no free slot, 60 real FPS on 144 Hz has 2x.
-            double displayFps = rawRealFps / 1.10;
-            int hz = displayRefreshRate();
-            if (displayFps * period > hz) {
-                return false;
-            }
-        }
-        // Quality guard: a large camera change between the source and target
-        // reveals screen area the previous frame never contained. Fall back to a
-        // real frame instead of stretching the source into the gap.
-        if (currentSlot >= 0 && minecraft.gameRenderer != null) {
-            Camera camera = minecraft.gameRenderer.getMainCamera();
-            if (camera != null) {
-                Pose last = FRAMES[currentSlot].pose;
-                Quaternionf currentRotation = new Quaternionf(camera.rotation());
-                double dot = Math.abs(currentRotation.x * last.rotation.x
-                        + currentRotation.y * last.rotation.y
-                        + currentRotation.z * last.rotation.z
-                        + currentRotation.w * last.rotation.w);
-                double angle = Math.toDegrees(2.0 * Math.acos(Math.min(1.0, Math.max(0.0, dot))));
-                double dx = camera.getPosition().x - last.x;
-                double dy = camera.getPosition().y - last.y;
-                double dz = camera.getPosition().z - last.z;
-                double movedSq = dx * dx + dy * dy + dz * dz;
-                if (angle > 0.10D || movedSq > 0.0004D) {
-                    return false;
-                }
-            }
-        }
-        generatedThisFrame = true;
-        frameArmed = true;
-        lastGeneratedFrames = 1;
-        if (!loggedActive) {
-            loggedActive = true;
-            ModernOPT.LOG.info("[ModernOPT] frame generation active: {}x, native UI and hand", period);
-        }
-        return true;
-    }
-
-    /** Marks the start of a real world frame, used to measure the real render cost. */
+    /** Marks the start of a real world frame, used to measure the base frame rate. */
     public static void noteRealFrameStart() {
         realFrameStartNanos = System.nanoTime();
     }
@@ -209,40 +116,19 @@ public final class FrameGenPipeline {
      * {@code RenderPipeline#jitterProjection} before the MSR/MSR2 jitter is applied.
      */
     public static void capturePose(Camera camera, Matrix4f projection) {
-        if (camera == null || projection == null || !isRequested()) {
-            return;
-        }
-        if (!generatedThisFrame && !RenderPipeline.frameGenEligible()) {
+        if (camera == null || projection == null || !isRequested()
+                || !RenderPipeline.frameGenEligible()) {
             return;
         }
         pendingPose.set(camera, projection);
         pendingPoseValid = true;
-        if (currentSlot >= 0) {
-            Pose last = FRAMES[currentSlot].pose;
-            Quaternionf currentRotation = new Quaternionf(camera.rotation());
-            double dot = Math.abs(currentRotation.x * last.rotation.x
-                    + currentRotation.y * last.rotation.y
-                    + currentRotation.z * last.rotation.z
-                    + currentRotation.w * last.rotation.w);
-            double angle = Math.toDegrees(2.0 * Math.acos(Math.min(1.0, Math.max(0.0, dot))));
-            double dx = camera.getPosition().x - last.x;
-            double dy = camera.getPosition().y - last.y;
-            double dz = camera.getPosition().z - last.z;
-            if (angle > 0.05D || dx * dx + dy * dy + dz * dz > 0.000025D) {
-                // Panning and walking reveal geometry the previous frame did not
-                // contain. Generate only after the camera has been still for a
-                // moment; this is the same quality-first policy as FrameGen's
-                // pause-above-speed option.
-                motionPauseFrames = 20;
-            }
-        }
     }
 
     /**
      * Copies the completed native-resolution world colour, its depth and the
      * MSR2 motion vectors into the current history slot. Called from
      * {@code RenderPipeline#finishWorldFrame} after reconstruction and before the
-     * hand/HUD passes clear the main depth buffer.
+     * hand/HUD passes.
      */
     public static void captureWorld(RenderTarget main, RenderTarget world,
                                     int motionTexture, int motionWidth, int motionHeight) {
@@ -262,7 +148,7 @@ public final class FrameGenPipeline {
             // single-sampled scene depth for reprojection.
             return;
         }
-        if (!ensureTargets(main.width, main.height) || !ensurePresentTargets(main.width, main.height)) {
+        if (!ensureTargets(main.width, main.height) || !ensurePresentTarget(main.width, main.height)) {
             frameArmed = false;
             return;
         }
@@ -287,16 +173,8 @@ public final class FrameGenPipeline {
             frame.motionValid = motionTexture > 0;
             currentSlot = nextSlot;
             validFrames = Math.min(2, validFrames + 1);
-            if (lastRealCaptureNanos != 0L) {
-                lastRealFrameIntervalNanos =
-                        Math.max(1L, frame.capturedNanos - lastRealCaptureNanos);
-            }
-            lastRealCaptureNanos = frame.capturedNanos;
             uiReady = false;
-            viewmodelReady = false;
             frameArmed = true;
-            generatedThisFrame = false;
-            lastGeneratedFrames = 0;
             if (!loggedActive) {
                 loggedActive = true;
                 ModernOPT.LOG.info("[ModernOPT] frame generation history {}x{} ({} slots)",
@@ -310,136 +188,22 @@ public final class FrameGenPipeline {
                 ModernOPT.logFrameGenFailure("capture failed", throwable);
             }
         } finally {
-            // The copy passes bind their own targets. Restore the main target
-            // before RenderPipeline clears its depth and draws the hand/HUD.
             main.bindWrite(true);
         }
     }
 
-    /**
-     * Draws the extrapolated world for a generated frame and returns true when
-     * the caller must cancel the normal world render.
-     */
-    public static boolean drawGeneratedWorld(Minecraft minecraft) {
-        if (!generatedThisFrame || !pendingPoseValid || currentSlot < 0
-                || minecraft == null) {
-            return false;
-        }
-        ShaderLibrary library = library();
-        if (library == null || !library.hasFrameGen()) {
-            return false;
-        }
-        Frame current = FRAMES[currentSlot];
-        if (current == null || !current.valid) {
-            return false;
-        }
-        Frame previous = validFrames >= 2 ? FRAMES[(currentSlot + 1) & 1] : current;
-        RenderTarget main = RenderPipeline.realMainTarget();
-        if (main == null || main.width <= 0 || main.height <= 0) {
-            return false;
-        }
-        long start = System.nanoTime();
-        if (pendingPoseValid) {
-            // The camera pose used for the generated frame can be newer than the
-            // one visible when beginGeneratedFrame() ran (the game updates it
-            // during the frame). Re-check here before cancelling the world pass.
-            Pose last = current.pose;
-            Quaternionf targetRotation = new Quaternionf(pendingPose.rotation);
-            double dot = Math.abs(targetRotation.x * last.rotation.x
-                    + targetRotation.y * last.rotation.y
-                    + targetRotation.z * last.rotation.z
-                    + targetRotation.w * last.rotation.w);
-            double angle = Math.toDegrees(2.0 * Math.acos(Math.min(1.0, Math.max(0.0, dot))));
-            double dx = pendingPose.x - last.x;
-            double dy = pendingPose.y - last.y;
-            double dz = pendingPose.z - last.z;
-            if (angle > 0.08D || dx * dx + dy * dy + dz * dz > 0.0004D) {
-                // Hold the last real world for this one frame instead of letting
-                // a stale decision cancel the world pass into a native render.
-                // The next decision is made with the new pose and will be a real
-                // frame; this keeps motion guards cheap and free of holes.
-                ShaderLibrary.beginPassState();
-                try {
-                    ShaderLibrary.drawBlit(library.blit, current.color.getColorTextureId(),
-                            width, height, main.width, main.height);
-                } finally {
-                    ShaderLibrary.endPassState();
-                }
-                GlStateManager._depthMask(true);
-                GlStateManager._clearDepth(1.0D);
-                GlStateManager._clear(GL11C.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
-                GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, main.frameBufferId);
-                GL11C.glViewport(0, 0, main.width, main.height);
-                lastGeneratedCostMs = (System.nanoTime() - start) / 1_000_000.0;
-                return true;
-            }
-        }
-
-        try {
-            GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, main.frameBufferId);
-            GL11C.glViewport(0, 0, main.width, main.height);
-            ShaderLibrary.beginPassState();
-            try {
-                ShaderLibrary.drawFrameGen(library.frameGen,
-                        previous.color.getColorTextureId(),
-                        current.color.getColorTextureId(),
-                        previous.depth.getColorTextureId(),
-                        current.depth.getColorTextureId(),
-                        current.motionValid ? current.motion.getColorTextureId() : dummyTexture(),
-                        dummyTexture(),
-                        dummyTexture(),
-                        previous.pose.inverseViewProjection,
-                        current.pose.inverseViewProjection,
-                        previous.pose.viewProjection,
-                        pendingPose.viewProjection,
-                        1,
-                        (float) ModernOptSettings.msr2DepthThreshold(),
-                        1.0F,
-                        current.motionValid,
-                        false,
-                        false,
-                        true);
-            } finally {
-                ShaderLibrary.endPassState();
-            }
-            // The hand and HUD depth-test against the real main target. The
-            // generated world has no matching depth buffer, so clear it before
-            // the normal hand pass runs.
-            GlStateManager._depthMask(true);
-            GlStateManager._clearDepth(1.0D);
-            GlStateManager._clear(GL11C.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
-            GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, main.frameBufferId);
-            GL11C.glViewport(0, 0, main.width, main.height);
-            lastGeneratedCostMs = (System.nanoTime() - start) / 1_000_000.0;
-            return true;
-        } catch (Throwable throwable) {
-            frameArmed = false;
-            if (!loggedFailure) {
-                loggedFailure = true;
-                ModernOPT.logFrameGenFailure("generated world pass failed", throwable);
-            }
-            return false;
-        }
-    }
-
     // ------------------------------------------------------------------
-    // UI and viewmodel layers
+    // GUI frame
     // ------------------------------------------------------------------
 
-    /** True when the finished frame should host the GUI pass. */
+    /** True when the finished real frame should host the GUI pass. */
     public static boolean wantsUiLayer() {
         return frameArmed && presentTarget != null;
     }
 
-    /** True when the first-person hand must be rendered into the separate native layer. */
-    public static boolean wantsSeparateHand() {
-        return frameArmed && viewmodelTarget != null;
-    }
-
     /**
-     * Builds the native frame the GUI draws into: the completed world plus the
-     * first-person hand. The HUD is then drawn directly on top by the game, so
-     * there is no transparent UI layer to blend and no alpha ambiguity.
+     * Copies the finished real frame (world + hand) into the native presentation
+     * target; the HUD is then drawn directly on top by the game.
      */
     public static boolean beginUi(Minecraft minecraft) {
         if (!wantsUiLayer()) {
@@ -464,9 +228,6 @@ public final class FrameGenPipeline {
         } finally {
             ShaderLibrary.endPassState();
         }
-        if (viewmodelReady && viewmodelTarget != null) {
-            blendLayer(library, viewmodelTarget, presentTarget.width, presentTarget.height);
-        }
         GL11C.glDepthMask(true);
         GL11C.glClearDepth(1.0D);
         GL11C.glClear(GL11C.GL_DEPTH_BUFFER_BIT);
@@ -488,47 +249,14 @@ public final class FrameGenPipeline {
         return uiActive ? presentTarget : null;
     }
 
-    /** Binds and clears the native first-person-hand target. */
-    public static boolean beginViewmodelPass() {
-        if (!wantsSeparateHand()) {
-            return false;
-        }
-        viewmodelActive = true;
-        viewmodelReady = false;
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, viewmodelTarget.frameBufferId);
-        GL11C.glViewport(0, 0, viewmodelTarget.width, viewmodelTarget.height);
-        GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
-        GL11C.glColorMask(true, true, true, true);
-        GL11C.glDepthMask(true);
-        GL11C.glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-        GL11C.glClearDepth(1.0D);
-        GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT | GL11C.GL_DEPTH_BUFFER_BIT);
-        GlStateManager._disableScissorTest();
-        return true;
-    }
-
-    /** Restores the main target after the hand was drawn into its own layer. */
-    public static void endViewmodelPass() {
-        if (!viewmodelActive) {
-            return;
-        }
-        viewmodelActive = false;
-        viewmodelReady = true;
-        RenderTarget main = RenderPipeline.realMainTarget();
-        if (main != null) {
-            GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, main.frameBufferId);
-            GL11C.glViewport(0, 0, main.width, main.height);
-        }
-    }
-
     // ------------------------------------------------------------------
-    // Presentation
+    // Interpolation and presentation
     // ------------------------------------------------------------------
 
     /**
-     * Composites the world (real or generated) with the native HUD and hand
-     * layers into the back buffer. The vanilla {@code Window#updateDisplay}
-     * swap presents it immediately afterwards.
+     * Presents the real frame and, when the display has room, interpolates one or
+     * more intermediate frames between the previous and current real frame.
+     * The real frame is drawn last so Minecraft's own swap presents it.
      */
     public static boolean present(Minecraft minecraft) {
         if (minecraft == null || !frameArmed || !shadersReady()
@@ -539,34 +267,34 @@ public final class FrameGenPipeline {
         if (current == null || !current.valid) {
             return false;
         }
-        RenderTarget main = RenderPipeline.realMainTarget();
         int windowWidth = minecraft.getWindow().getWidth();
         int windowHeight = minecraft.getWindow().getHeight();
-        if (main == null || windowWidth <= 0 || windowHeight <= 0) {
+        if (windowWidth <= 0 || windowHeight <= 0
+                || presentTarget == null || !uiReady
+                || presentTarget.width != windowWidth || presentTarget.height != windowHeight) {
             return false;
         }
         ShaderLibrary library = library();
         if (library == null || !library.hasFrameGen()) {
             return false;
         }
+        Frame previous = validFrames >= 2 ? FRAMES[(currentSlot + 1) & 1] : current;
+        int generated = generatedFrameCount(minecraft);
+        long generatedStart = System.nanoTime();
 
-        if (!uiReady || presentTarget == null
-                || presentTarget.width != windowWidth || presentTarget.height != windowHeight) {
-            return false;
-        }
         try {
-            // The GUI has already drawn the HUD into this target, which also
-            // contains the completed world and the native hand.
-            GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
-            GL11C.glViewport(0, 0, windowWidth, windowHeight);
-            ShaderLibrary.beginPassState();
-            try {
-                ShaderLibrary.drawBlit(library.blit, presentTarget.getColorTextureId(),
-                        windowWidth, windowHeight, windowWidth, windowHeight);
-            } finally {
-                ShaderLibrary.endPassState();
+            for (int index = 1; index <= generated; index++) {
+                float t = index / (float) (generated + 1);
+                intermediatePose(previous.pose, current.pose, t);
+                drawInterpolated(library, previous, current, t,
+                        windowWidth, windowHeight);
+                GLFW.glfwSwapBuffers(minecraft.getWindow().getWindow());
             }
-            GlStateManager._glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
+            drawFinal(library, windowWidth, windowHeight);
+            lastGeneratedFrames = generated;
+            lastEffectiveMultiplier = generated + 1;
+            lastGeneratedCostMs = generated > 0
+                    ? (System.nanoTime() - generatedStart) / 1_000_000.0 / generated : 0.0;
             return true;
         } catch (Throwable throwable) {
             frameArmed = false;
@@ -578,18 +306,86 @@ public final class FrameGenPipeline {
         }
     }
 
-    /** Composites one native RGBA layer over the current target. */
-    private static void blendLayer(ShaderLibrary library, RenderTarget layer, int width, int height) {
+    private static void drawInterpolated(ShaderLibrary library, Frame previous, Frame current,
+                                         float t, int windowWidth, int windowHeight) {
+        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
+        GL11C.glViewport(0, 0, windowWidth, windowHeight);
         ShaderLibrary.beginPassState();
         try {
-            GlStateManager._enableBlend();
-            GlStateManager._blendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA,
-                    GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA);
-            ShaderLibrary.drawBlit(library.blit, layer.getColorTextureId(),
-                    layer.width, layer.height, width, height);
+            ShaderLibrary.drawFrameGen(library.frameGen,
+                    previous.color.getColorTextureId(),
+                    current.color.getColorTextureId(),
+                    previous.depth.getColorTextureId(),
+                    current.depth.getColorTextureId(),
+                    current.motionValid ? current.motion.getColorTextureId() : dummyTexture(),
+                    presentTarget.getColorTextureId(),
+                    current.color.getColorTextureId(),
+                    previous.pose.inverseViewProjection,
+                    current.pose.inverseViewProjection,
+                    previous.pose.viewProjection,
+                    scratchViewProjection,
+                    2,
+                    (float) ModernOptSettings.msr2DepthThreshold(),
+                    t,
+                    1.0F,
+                    current.motionValid,
+                    true,
+                    true,
+                    true);
         } finally {
-            GlStateManager._disableBlend();
             ShaderLibrary.endPassState();
+        }
+    }
+
+    private static void drawFinal(ShaderLibrary library, int windowWidth, int windowHeight) {
+        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
+        GL11C.glViewport(0, 0, windowWidth, windowHeight);
+        ShaderLibrary.beginPassState();
+        try {
+            ShaderLibrary.drawBlit(library.blit, presentTarget.getColorTextureId(),
+                    windowWidth, windowHeight, windowWidth, windowHeight);
+        } finally {
+            ShaderLibrary.endPassState();
+            GlStateManager._glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
+        }
+    }
+
+    private static int generatedFrameCount(Minecraft minecraft) {
+        int multiplier = Math.max(2, Math.min(4, ModernOptSettings.frameGenMultiplier()));
+        int fps = Math.max(1, minecraft.getFps());
+        // Hard lower bound: never generate below 40 real FPS.
+        if (fps < 40) {
+            return 0;
+        }
+        int hz = displayRefreshRate();
+        int freeSlots = Math.max(0, hz / fps - 1);
+        int generated = Math.min(multiplier - 1, freeSlots);
+        if (Boolean.getBoolean("modernopt.bench.forceFramegen")) {
+            generated = multiplier - 1;
+        }
+        return generated;
+    }
+
+    /** Builds the camera pose at fraction {@code t} between two real frames. */
+    private static void intermediatePose(Pose previous, Pose current, float t) {
+        scratchRotation.set(previous.rotation).slerp(current.rotation, t);
+        scratchProjection.set(previous.projection).lerp(current.projection, t);
+        float x = (float) (previous.x + (current.x - previous.x) * t);
+        float y = (float) (previous.y + (current.y - previous.y) * t);
+        float z = (float) (previous.z + (current.z - previous.z) * t);
+        scratchView.identity().rotation(scratchRotation.conjugate());
+        scratchView.translate(-x, -y, -z);
+        scratchViewProjection.set(scratchProjection).mul(scratchView);
+    }
+
+    private static int displayRefreshRate() {
+        try {
+            long monitor = GLFW.glfwGetPrimaryMonitor();
+            GLFWVidMode mode = monitor != 0L ? GLFW.glfwGetVideoMode(monitor) : null;
+            int rate = mode != null ? mode.refreshRate() : 60;
+            return rate > 0 ? rate : 60;
+        } catch (Throwable ignored) {
+            return 60;
         }
     }
 
@@ -624,24 +420,21 @@ public final class FrameGenPipeline {
         }
     }
 
-    private static boolean ensurePresentTargets(int targetWidth, int targetHeight) {
-        if (viewmodelTarget != null && presentTarget != null
-                && viewmodelTarget.width == targetWidth && viewmodelTarget.height == targetHeight
+    private static boolean ensurePresentTarget(int targetWidth, int targetHeight) {
+        if (presentTarget != null
                 && presentTarget.width == targetWidth && presentTarget.height == targetHeight) {
             return true;
         }
-        destroyPresentTargets();
+        destroyPresentTarget();
         try {
-            viewmodelTarget = new TextureTarget(targetWidth, targetHeight, true, Minecraft.ON_OSX);
             presentTarget = new TextureTarget(targetWidth, targetHeight, true, Minecraft.ON_OSX);
-            viewmodelTarget.setFilterMode(GL11C.GL_LINEAR);
             presentTarget.setFilterMode(GL11C.GL_LINEAR);
             return true;
         } catch (Throwable throwable) {
-            destroyPresentTargets();
+            destroyPresentTarget();
             if (!loggedFailure) {
                 loggedFailure = true;
-                ModernOPT.logFrameGenFailure("cannot allocate native viewmodel/present targets", throwable);
+                ModernOPT.logFrameGenFailure("cannot allocate native presentation target", throwable);
             }
             return false;
         }
@@ -732,53 +525,31 @@ public final class FrameGenPipeline {
         return lastGeneratedCostMs;
     }
 
-    public static long lastRealFrameIntervalNanos() {
-        return lastRealFrameIntervalNanos;
-    }
-
-    private static int displayRefreshRate() {
-        try {
-            long monitor = GLFW.glfwGetPrimaryMonitor();
-            GLFWVidMode mode = monitor != 0L ? GLFW.glfwGetVideoMode(monitor) : null;
-            int rate = mode != null ? mode.refreshRate() : 60;
-            return rate > 0 ? rate : 60;
-        } catch (Throwable ignored) {
-            return 60;
-        }
-    }
-
     public static boolean isActive() {
         return frameArmed && shadersReady();
     }
 
-    public static boolean isGeneratedFrame() {
-        return generatedThisFrame;
-    }
-
-    /** Last composited frame for screenshots, or {@code null} when frame generation is idle. */
+    /** Last composited real frame for screenshots, or {@code null} when idle. */
     public static RenderTarget presentedFrameTarget() {
         return isRequested() && frameArmed ? presentTarget : null;
     }
 
-    /** Drops the history and every native layer. Safe to call when nothing is allocated. */
+    /** Drops the history and the native presentation target. */
     public static void reset() {
         frameArmed = false;
-        generatedThisFrame = false;
         pendingPoseValid = false;
+        uiActive = false;
         uiReady = false;
-        viewmodelReady = false;
-        lastRealCaptureNanos = 0L;
-        lastRealFrameIntervalNanos = 0L;
         realFrameStartNanos = 0L;
         lastRealRenderNanos = 0L;
-        motionPauseFrames = 0;
-        frameCounter = 0;
         validFrames = 0;
         currentSlot = -1;
+        lastGeneratedFrames = 0;
+        lastEffectiveMultiplier = 1;
         width = 0;
         height = 0;
         destroyFrames();
-        destroyPresentTargets();
+        destroyPresentTarget();
         if (dummyTexture != 0) {
             GL11C.glDeleteTextures(dummyTexture);
             dummyTexture = 0;
@@ -797,17 +568,12 @@ public final class FrameGenPipeline {
         }
     }
 
-    private static void destroyPresentTargets() {
-        if (viewmodelTarget != null) {
-            viewmodelTarget.destroyBuffers();
-            viewmodelTarget = null;
-        }
+    private static void destroyPresentTarget() {
         if (presentTarget != null) {
             presentTarget.destroyBuffers();
             presentTarget = null;
         }
         uiActive = false;
-        viewmodelActive = false;
     }
 
     // ------------------------------------------------------------------

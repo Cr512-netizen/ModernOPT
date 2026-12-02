@@ -10,7 +10,7 @@
   "modernopt.option.frameGenDebug": "Frame generation debug line",
   "modernopt.option.frameGenEnabled.tooltip": "Insert 2x-4x displayed frames reconstructed from the previous and current world images. The HUD and hand stay native. Uses the world-only presentation path; whole-window is temporarily disabled while this is on.",
   "modernopt.option.frameGenMultiplier.tooltip": "Frames displayed per real frame. The monitor refresh rate and the measured real frame rate cap the effective multiplier. 2x is the quality sweet spot.",
-  "modernopt.option.frameGenMinFps.tooltip": "Below this real frame rate no generated frames are produced: reconstruction artefacts and added latency grow faster than smoothness.",
+  "modernopt.option.frameGenMinFps.tooltip": "Frame generation is forced off below 40 real FPS. You can raise this floor, but not lower it: reconstruction artefacts and added latency grow faster than smoothness.",
   "modernopt.option.frameGenDebug.tooltip": "Append the real/generated frame counts and the effective multiplier to the status overlay.",
   "modernopt.option.enabled": "ModernOPT enabled",
   "modernopt.option.disable": "Disable ModernOPT",

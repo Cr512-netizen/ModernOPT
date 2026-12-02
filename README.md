@@ -17,9 +17,9 @@ rendering.
   sub-pixel detail. Measured +4.5-4.7 % SSIM at matched sharpness against the FSR 1 control.
 - **Dynamic shadow skip**: a 30-144 updates/s target, converted to a stable frame interval from
   the measured FPS. The manual shadow interval remains available.
-- **Frame generation 2x-4x**: generated frames are reprojected from the previous real world image,
-  its depth and MSR2 entity motion vectors. The HUD and first-person hand stay native and are
-  composited after the warp, so they never shake or soften. Uses the world-only presentation path.
+- **Frame generation 2x-4x**: in-between frames are interpolated from the previous and current
+  real world images, their depth and MSR2 entity motion vectors. The HUD and first-person hand
+  stay at the real-frame rate, so they never warp. Uses the world-only presentation path.
 - **Native HUD** when whole-window is off; whole-window mode scales the HUD with the world.
 - **MSAA, SSAA and FXAA** options, with sensible fallbacks when a shader pack owns the pipeline.
 
@@ -41,9 +41,8 @@ Shader packs and the optional video-settings integration are supported but not r
 - **Shadows:** enable **Dynamic shadow skip** and set the target between 30 and 144 updates/s.
 - **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
   sweet spot; 3x/4x need a base frame rate closer to the monitor refresh rate. The HUD and hand
-  stay native; whole-window is temporarily replaced by the world-only layout while it is on.
-  Generation pauses for 20 frames after camera movement, so newly revealed terrain is rendered
-  normally instead of being stretched.
+  stay at the real-frame rate; whole-window is temporarily replaced by the world-only layout
+  while it is on. Generation is forced off below 40 real FPS.
 
 ## Documentation
 
@@ -54,11 +53,11 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.0** - frame generation. Real frames are rendered as before; generated frames are
-reprojected from the previous real colour, depth and MSR2 entity motion vectors, with the HUD and
-first-person hand kept in separate native layers. Supports 2x, 3x and 4x; 2x is the quality
-sweet spot. Also fixes dynamic resolution in whole-window mode and the DRS log format. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.0).
+**0.9.1** - frame generation with temporal interpolation. Every frame still renders the world
+normally; in-between frames are interpolated from the previous and current real colour, depth and
+MSR2 entity motion vectors. The HUD and first-person hand stay at the real-frame rate. Generation
+is forced off below 40 real FPS. Supports 2x, 3x and 4x; 2x is the quality sweet spot. See the
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.1).
 
 ## License
 

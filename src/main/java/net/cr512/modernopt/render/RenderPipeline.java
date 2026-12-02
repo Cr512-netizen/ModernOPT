@@ -262,11 +262,6 @@ public final class RenderPipeline {
         return deferredHandThisFrame;
     }
 
-    /** Cancels the deferred hand when a generated frame fell back to a normal world pass. */
-    public static void cancelDeferredHand() {
-        deferredHandThisFrame = false;
-    }
-
     /** Returns the width {@code Window#getWidth} should report, or {@code -1} for the real one. */
     public static int windowWidthOverride() {
         // In whole-window mode the real main target is the small frame, so Window must describe
@@ -593,30 +588,6 @@ public final class RenderPipeline {
         // Fast settings cache - only refresh when actually changed
         cacheSettings();
 
-        // A generated frame skips the entire world pass. The native main target
-        // is bound here so the generated-world pass and the later hand/HUD layers
-        // have a valid destination; LevelRenderer is cancelled by its mixin.
-        if (cachedFrameGenEnabled && net.cr512.modernopt.framegen.FrameGenPipeline.beginGeneratedFrame(minecraft)) {
-            restoreWindowSizedMainTarget(minecraft);
-            RenderTarget main = minecraft.getMainRenderTarget();
-            if (main != null) {
-                main.bindWrite(true);
-            }
-            realWindowWidth = minecraft.getWindow().getWidth();
-            realWindowHeight = minecraft.getWindow().getHeight();
-            windowScaled = false;
-            wholeWindowActive = false;
-            worldActive = false;
-            fastWorldActive = false;
-            frameWorldTarget = null;
-            lastFrameScaled = true;
-            msrThisFrame = false;
-            msr2ThisFrame = false;
-            poseCaptured = false;
-            deferredHandThisFrame = true;
-            return;
-        }
-
         net.cr512.modernopt.framegen.FrameGenPipeline.noteRealFrameStart();
         updateShadowEffectiveInterval();
         // Detection alone does not compile the program: the first switch to MSR2 after launch
@@ -758,7 +729,8 @@ public final class RenderPipeline {
             // At 100% render scale there is nothing to reconstruct: MSR must be a pure
             // passthrough here so it can never be slower than native rendering. SSAA is the
             // exception: it deliberately allocates a 2x target even though the scale is 100%.
-            if (!cachedSsaa && size[0] >= windowWidth && size[1] >= windowHeight) {
+            if (!cachedFrameGenEnabled && !cachedSsaa
+                    && size[0] >= windowWidth && size[1] >= windowHeight) {
                 resetHistory();
                 resetMsr2History();
                 rememberUpscalerSettings(requested);
@@ -767,7 +739,7 @@ public final class RenderPipeline {
         }
 
         boolean useful = size[0] != windowWidth || size[1] != windowHeight || samples > 1
-                || cachedFxaa || msrWanted || cachedMsrEnabled;
+                || cachedFxaa || msrWanted || cachedMsrEnabled || cachedFrameGenEnabled;
         if (!useful) {
             resetHistory();
             resetMsr2History();
@@ -1924,10 +1896,7 @@ public final class RenderPipeline {
             // Iris cancels vanilla's hand pass while a pack is active and draws it inside the
             // world pipeline instead. That copy never survives the composite at a reduced render
             // scale, so the hand is redrawn natively right after this frame is upscaled.
-            // Frame generation always separates the hand: a warped viewmodel is the most visible
-            // artefact of a naive reprojection pass.
-            deferredHandThisFrame = irisThisFrame
-                    || net.cr512.modernopt.framegen.FrameGenPipeline.wantsSeparateHand();
+            deferredHandThisFrame = irisThisFrame;
             frameWorldTarget = null;
             GpuProfiler.end(GpuProfiler.UPSCALE);
         }

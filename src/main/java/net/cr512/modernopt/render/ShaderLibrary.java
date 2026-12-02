@@ -402,7 +402,7 @@ public final class ShaderLibrary {
                                     Matrix4f currentInverseViewProjection,
                                     Matrix4f previousViewProjection,
                                     Matrix4f intermediateViewProjection,
-                                    int mode, float depthThreshold, float motionScale,
+                                    int mode, float depthThreshold, float t, float motionScale,
                                     boolean motionValid, boolean uiValid,
                                     boolean viewmodelValid, boolean depthValid) {
         RenderSystem.assertOnRenderThread();
@@ -422,7 +422,7 @@ public final class ShaderLibrary {
 
         Uniform params = shader.getUniform("Params");
         if (params != null) {
-            params.set((float) mode, depthThreshold, 0.0F, motionScale);
+            params.set((float) mode, depthThreshold, t, motionScale);
         }
         Uniform valid = shader.getUniform("Valid");
         if (valid != null) {

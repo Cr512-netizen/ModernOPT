@@ -86,6 +86,7 @@ public final class SelfTest {
     private static int inactiveTicks;
     private static boolean focusWarned;
     private static final List<Long> frameTimes = new ArrayList<>(4096);
+    private static long generatedFramesInSample;
     /** State name for the convergence screenshots, or {@code null} when not requested. */
     private static String convergenceState;
     private static int convergenceFrames;
@@ -203,6 +204,8 @@ public final class SelfTest {
         long frameTime = now - previous;
         if (frameTime > 0 && frameTime < 1_000_000_000L) {
             frameTimes.add(frameTime);
+            generatedFramesInSample += net.cr512.modernopt.framegen.FrameGenPipeline
+                    .generatedFramesLastPresent();
         }
     }
 
@@ -370,6 +373,7 @@ public final class SelfTest {
 
         if (offset == WARMUP_TICKS) {
             frameTimes.clear();
+            generatedFramesInSample = 0L;
             sampling = true;
             skipNextFrameSample = false;
             Minecraft client = Minecraft.getInstance();
@@ -576,8 +580,12 @@ public final class SelfTest {
         double p1LowFps = 1000.0 / p1LowMs;
         int p99Index = Math.min(sorted.size() - 1, (int) (sorted.size() * 0.99));
         double p99Ms = sorted.get(p99Index) / 1_000_000.0;
-        ModernOPT.LOG.info("[BENCH] {}: avg {}/{} fps, frame {}/{} ms, 1% low {}, worst {} ms, p99 {}, samples {}",
+        double generatedPerFrame = generatedFramesInSample / (double) sorted.size();
+        double displayedFps = (1000.0 / avgMs) * (1.0 + generatedPerFrame);
+        ModernOPT.LOG.info("[BENCH] {}: avg {}/{} fps, displayed {}/{} fps, frame {}/{} ms, "
+                        + "1% low {}, worst {} ms, p99 {}, samples {}",
                 name, Math.round(1000.0 / avgMs), String.format("%.1f", 1000.0 / avgMs),
+                Math.round(displayedFps), String.format("%.1f", displayedFps),
                 String.format("%.2f", avgMs), String.format("%.2f", minMs),
                 String.format("%.2f", p1LowFps), String.format("%.2f", maxMs),
                 String.format("%.2f", p99Ms), sorted.size());
@@ -585,6 +593,8 @@ public final class SelfTest {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("state", name);
         result.put("avgFps", round(1000.0 / avgMs, 2));
+        result.put("displayedFps", round(displayedFps, 2));
+        result.put("generatedFramesPerReal", round(generatedPerFrame, 3));
         result.put("avgFrameMs", round(avgMs, 3));
         result.put("minFrameMs", round(minMs, 3));
         result.put("p1LowFps", round(p1LowFps, 2));

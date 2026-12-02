@@ -7,7 +7,6 @@
     "BlockEntityRenderDispatcherMixin",
     "EntityRenderDispatcherMixin",
     "GameRendererMixin",
-    "LevelRendererFrameGenMixin",
     "LevelRendererTimingMixin",
     "GlStateManagerMixin",
     "MinecraftAccessor",

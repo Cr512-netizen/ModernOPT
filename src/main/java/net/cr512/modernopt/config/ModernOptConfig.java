@@ -167,10 +167,10 @@ public final class ModernOptConfig {
                 .defineInRange("multiplier", 2, 2, 4);
         FRAMEGEN_MIN_BASE_FPS = b.comment(
                         "Do not generate frames below this real frame rate.",
-                        "Frame generation cannot repair a low base frame rate: it only makes an",
-                        "already smooth image smoother. The default 30 fps is the useful floor for",
-                        "2x on a 60 Hz display; 3x/4x need a faster base frame rate.")
-                .defineInRange("minBaseFps", 30, 15, 120);
+                        "Frame generation is forced off below 40 real FPS: reconstruction",
+                        "artefacts and latency grow faster than smoothness. The value can be",
+                        "raised above 40, but never lowered below it.")
+                .defineInRange("minBaseFps", 40, 40, 120);
         FRAMEGEN_DEBUG_OVERLAY = b.comment(
                         "Show real and generated frame counts, the effective multiplier and the",
                         "last generated-frame cost in the status line.")

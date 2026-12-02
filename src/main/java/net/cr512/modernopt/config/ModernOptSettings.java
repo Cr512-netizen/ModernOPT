@@ -32,7 +32,7 @@ public final class ModernOptSettings {
     // Frame generation
     private static volatile boolean frameGenEnabled = false;
     private static volatile int frameGenMultiplier = 2;
-    private static volatile int frameGenMinBaseFps = 30;
+    private static volatile int frameGenMinBaseFps = 40;
     private static volatile boolean frameGenDebugOverlay = false;
 
     // MSR2 settings

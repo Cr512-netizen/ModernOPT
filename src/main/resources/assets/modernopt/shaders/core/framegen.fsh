@@ -97,34 +97,38 @@ void main() {
         return;
     }
 
-    // Generated world pass. Cur is the last real frame, Prev the one before it.
-    vec3 fallback = texture(CurColor, uv).rgb;
+    // Interpolation between the two real source frames.
+    float t = clamp(Params.z, 0.0, 1.0);
     vec2 motion = texture(Motion, uv).xy * Valid.x;
+    vec3 fallback = mix(texture(PrevColor, uv).rgb, texture(CurColor, uv).rgb, t);
     float scale = max(Params.w, 1.0);
 
     float currentConfidence;
-    vec4 currentSample = reproject(CurColor, CurDepth, CurInvVP, uv, motion,
-            scale, Params.y, currentConfidence);
-    if (currentConfidence > 0.75) {
-        fragColor = vec4(currentSample.rgb, 1.0);
-        return;
-    }
-
+    vec4 currentSample = reproject(CurColor, CurDepth, CurInvVP, uv,
+            motion * (1.0 - t), scale, Params.y, currentConfidence);
     float previousConfidence;
-    vec4 previousSample = reproject(PrevColor, PrevDepth, PrevInvVP, uv, motion,
-            scale * 2.0, Params.y, previousConfidence);
-    if (previousConfidence > 0.75) {
-        fragColor = vec4(previousSample.rgb, 1.0);
-        return;
+    vec4 previousSample = reproject(PrevColor, PrevDepth, PrevInvVP, uv,
+            -motion * t, scale, Params.y, previousConfidence);
+
+    vec3 world;
+    if (currentConfidence > 0.75 && previousConfidence > 0.75) {
+        world = mix(previousSample.rgb, currentSample.rgb, t);
+    } else if (currentConfidence > 0.75) {
+        world = currentSample.rgb;
+    } else if (previousConfidence > 0.75) {
+        world = previousSample.rgb;
+    } else {
+        world = fallback;
     }
 
-    if (currentConfidence > 0.0) {
-        fragColor = vec4(currentSample.rgb, 1.0);
-        return;
-    }
-    if (previousConfidence > 0.0) {
-        fragColor = vec4(previousSample.rgb, 1.0);
-        return;
-    }
-    fragColor = vec4(fallback, 1.0);
+    // The current real frame is a complete vanilla frame (world + hand + HUD).
+    // Compare it with the clean world: pixels that differ are the interface and
+    // the hand, and those are kept at the current real-frame rate rather than
+    // being interpolated. This avoids ghosted text and a warped viewmodel.
+    vec3 finalFrame = texture(Ui, uv).rgb;
+    vec3 cleanWorld = texture(Viewmodel, uv).rgb;
+    float uiDifference = max(max(abs(finalFrame.r - cleanWorld.r),
+            abs(finalFrame.g - cleanWorld.g)), abs(finalFrame.b - cleanWorld.b));
+    float uiMask = smoothstep(0.006, 0.030, uiDifference);
+    fragColor = vec4(mix(world, finalFrame, uiMask), 1.0);
 }

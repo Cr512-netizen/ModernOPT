@@ -134,16 +134,6 @@ public abstract class GameRendererMixin {
             net.minecraft.client.player.LocalPlayer player,
             int light,
             com.llamalad7.mixinextras.injector.wrapoperation.Operation<Void> original) {
-        if (net.cr512.modernopt.framegen.FrameGenPipeline.wantsSeparateHand()) {
-            // Frame generation composites the hand after the world, so vanilla's own
-            // draw must not run into the world target. The deferred method still uses
-            // the same item renderer and the already-configured hand projection.
-            net.cr512.modernopt.framegen.FrameGenPipeline.beginViewmodelPass();
-            RenderPipeline.renderDeferredHand((GameRenderer) (Object) this,
-                    ((GameRenderer) (Object) this).getMainCamera(), partialTick, poseStack);
-            net.cr512.modernopt.framegen.FrameGenPipeline.endViewmodelPass();
-            return;
-        }
         if (RenderPipeline.shouldRenderDeferredHand()) {
             // Iris cancels the vanilla call below and expects ModernOPT's native hand
             // copy instead. Keep the original call so Iris can perform its own skip.
