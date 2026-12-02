@@ -82,7 +82,7 @@ State suffixes used by the harness:
 The harness writes `run/bench-results.json` with an environment fingerprint (GPU, driver/GL
 version, Minecraft, NeoForge, mod, shader pack, render distance, window) and, for every state, the
 render scale, upscaler, MSAA/SSAA/FXAA/FP16, MSR2 (Lanczos, motion vectors) and shadow settings,
-mean FPS, 1% low, p99 and
+mean FPS, displayed FPS (including generated frames), 1% low, p99 and
 worst frame time, shadow drawn/held counts and force reasons, per-stage GPU times when
 `-PbenchProfile` is set, and image metrics.
 
