@@ -225,6 +225,13 @@ overlay show the generated rate while frame generation is active. Turn it off to
 display on the real game frame rate. The benchmark JSON always contains both `avgFps` (game) and
 `displayedFps` (presented).
 
+Loading and settings changes are kept cheap: the two frame-generation shaders are only compiled
+when the feature is enabled, and the large history/presentation targets are kept across world
+loads, shader reloads and option changes instead of being destroyed and reallocated. Closing the
+options screen only rebuilds shader programs when they are missing, broken, or when frame
+generation was just enabled and its passes have not been compiled. Menus, the pause/save screen and
+inactive windows never generate frames.
+
 ## How it works
 
 ```

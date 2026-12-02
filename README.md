@@ -55,12 +55,14 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.2** - frame generation with temporal interpolation and generated-FPS reporting. Every
-frame still renders the world normally; in-between frames are interpolated from the previous and
-current real colour, depth and MSR2 entity motion vectors. The HUD and first-person hand stay at
-the real-frame rate. Generation is forced off below 40 real FPS. Sodium Extra, F3 and the
-ModernOPT overlay can show the generated rate (`reportDisplayedFps`, on by default). See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.2).
+**0.9.3** - frame generation with temporal interpolation, generated-FPS reporting and loading
+optimisations. Every frame still renders the world normally; in-between frames are interpolated
+from the previous and current real colour, depth and MSR2 entity motion vectors. The HUD and
+first-person hand stay at the real-frame rate. Generation is forced off below 40 real FPS.
+Sodium Extra, F3 and the ModernOPT overlay can show the generated rate (`reportDisplayedFps`, on
+by default). Frame-generation shaders are compiled lazily, and history targets are reused across
+world loads, shader reloads and settings changes instead of being destroyed and reallocated. See
+the [release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.3).
 
 ## License
 

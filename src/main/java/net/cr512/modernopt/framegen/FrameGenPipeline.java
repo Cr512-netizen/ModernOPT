@@ -375,6 +375,13 @@ public final class FrameGenPipeline {
     private static int generatedFrameCount() {
         int multiplier = Math.max(2, Math.min(4, ModernOptSettings.frameGenMultiplier()));
         int fps = Math.max(1, (int) Math.round(realFps()));
+        // Menus, the pause/saving screen and an inactive window should not pay
+        // for generated frames; this also keeps world-save screens responsive.
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.screen != null || minecraft.isPaused()
+                || !minecraft.isWindowActive()) {
+            return 0;
+        }
         // Hard lower bound: never generate below 40 real FPS.
         if (fps < 40) {
             return 0;
@@ -554,6 +561,25 @@ public final class FrameGenPipeline {
     /** Last composited real frame for screenshots, or {@code null} when idle. */
     public static RenderTarget presentedFrameTarget() {
         return isRequested() && frameArmed ? presentTarget : null;
+    }
+
+    /**
+     * Invalidates the history without releasing the large GPU targets. Used for
+     * dimension changes, shader reloads and benchmark state changes, where the
+     * next frame can reuse the same allocations instead of stalling on a
+     * hundred-megabyte destroy/create cycle.
+     */
+    public static void invalidateHistory() {
+        frameArmed = false;
+        pendingPoseValid = false;
+        uiActive = false;
+        uiReady = false;
+        lastGameFrameNanos = 0L;
+        smoothedGameFrameNanos = 0.0D;
+        validFrames = 0;
+        currentSlot = -1;
+        lastGeneratedFrames = 0;
+        lastEffectiveMultiplier = 1;
     }
 
     /** Drops the history and the native presentation target. */

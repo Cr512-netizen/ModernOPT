@@ -36,7 +36,7 @@ public final class ShadowMapConfigEvents {
         }
         net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
         if (minecraft != null) {
-            minecraft.execute(net.cr512.modernopt.render.RenderPipeline::reloadShaders);
+            minecraft.execute(net.cr512.modernopt.render.RenderPipeline::reloadShadersIfNeeded);
         }
     }
 }

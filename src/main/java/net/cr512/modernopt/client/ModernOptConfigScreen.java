@@ -584,7 +584,7 @@ public class ModernOptConfigScreen extends Screen {
         }
         // Rebuild the mod's own programs from the current resource tree. This is what makes a
         // changed upscaler/Lanczos setting take effect without pressing F3+T.
-        RenderPipeline.reloadShaders();
+        RenderPipeline.reloadShadersIfNeeded();
         if (this.minecraft != null) {
             this.minecraft.setScreen(this.parent);
         }

@@ -69,6 +69,7 @@ public final class RenderPipeline {
     private static HalfFloatTarget historyBack;
     private static ShaderLibrary shaders;
     private static boolean shaderFailure;
+    private static boolean frameGenShaderFailed;
     private static boolean worldActive;
     /**
      * Whether the last started world frame actually used the offscreen/scaled target. This stays
@@ -567,7 +568,7 @@ public final class RenderPipeline {
         // A new level invalidates the frame-generation history before any frame
         // decision is made; the old world's depth and motion vectors are meaningless.
         if (minecraft.level != lastLevel) {
-            net.cr512.modernopt.framegen.FrameGenPipeline.reset();
+            net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
         }
 
         // Cache settings once per frame
@@ -638,7 +639,7 @@ public final class RenderPipeline {
 
         if (minecraft.level != lastLevel) {
             lastLevel = minecraft.level;
-            net.cr512.modernopt.framegen.FrameGenPipeline.reset();
+            net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
             resetHistory();
             resetMsr2History();
             lastUpscaler = null;
@@ -2222,7 +2223,7 @@ public final class RenderPipeline {
     public static void resetTemporalHistory() {
         resetHistory();
         resetMsr2History();
-        net.cr512.modernopt.framegen.FrameGenPipeline.reset();
+        net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
     }
 
     private static void rememberUpscalerSettings(UpscalerType requested) {
@@ -2627,6 +2628,20 @@ public final class RenderPipeline {
      * tree. Called when the options screen closes or the config is reloaded; the targets and
      * history are left alone, and the rebuild is lazy.
      */
+    /**
+     * Rebuilds programs only when they are missing/broken or when frame
+     * generation was just enabled and its two passes were not compiled. Ordinary
+     * option changes (scale, upscaler, Lanczos, MSAA, shadows) use uniforms or
+     * target setup and do not need a synchronous shader rebuild.
+     */
+    public static void reloadShadersIfNeeded() {
+        if (shaders != null && shaders.isValid()
+                && (!ModernOptSettings.frameGenEnabled() || shaders.hasFrameGen())) {
+            return;
+        }
+        reloadShaders();
+    }
+
     public static void reloadShaders() {
         if (shaders != null) {
             try {
@@ -2640,11 +2655,12 @@ public final class RenderPipeline {
         msrComputeFailed = false;
         shaderFailure = false;
         msrShaderFailure = false;
+        frameGenShaderFailed = false;
         // A changed reconstruction kernel must not be blended with history produced by the old
         // one; both temporal histories restart on the next frame.
         resetHistory();
         resetMsr2History();
-        net.cr512.modernopt.framegen.FrameGenPipeline.reset();
+        net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
     }
 
     private static boolean ensureShaders(Minecraft minecraft) {
@@ -2652,7 +2668,17 @@ public final class RenderPipeline {
             return false;
         }
         if (shaders != null && shaders.isValid()) {
-            return true;
+            if (!ModernOptSettings.frameGenEnabled() || shaders.hasFrameGen() || frameGenShaderFailed) {
+                return true;
+            }
+            // Frame generation was enabled after the library was loaded without its
+            // two optional passes. Rebuild once; if it still fails, do not retry
+            // every frame.
+            try {
+                shaders.close();
+            } catch (Throwable ignored) {
+            }
+            shaders = null;
         }
         if (shaders != null) {
             try {
@@ -2672,6 +2698,11 @@ public final class RenderPipeline {
 
         try {
             shaders = ShaderLibrary.load(resources);
+            if (ModernOptSettings.frameGenEnabled() && !shaders.hasFrameGen()) {
+                frameGenShaderFailed = true;
+                ModernOPT.LOG.warn("[ModernOPT] frame generation shaders are unavailable; "
+                        + "frame generation stays off until a shader reload");
+            }
             loadMsrCompute(resources);
             resetHistory();
             ModernOPT.LOG.info("[ModernOPT] upscaler shaders compiled");

@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.cr512.modernopt.ModernOPT;
+import net.cr512.modernopt.config.ModernOptSettings;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
@@ -98,22 +99,26 @@ public final class ShaderLibrary {
         }
 
         // Frame generation is optional: a failure must leave every other mode working.
+        // Compile its shaders only when the feature is actually enabled. This keeps
+        // normal game/world loading free of two extra shader builds.
         ShaderInstance frameGen = null;
         ShaderInstance frameGenDepth = null;
-        try {
-            frameGen = create(resources, "framegen");
-            frameGenDepth = create(resources, "framegen_depth");
-        } catch (Throwable throwable) {
-            if (frameGen != null) {
-                frameGen.close();
-                frameGen = null;
+        if (ModernOptSettings.frameGenEnabled()) {
+            try {
+                frameGen = create(resources, "framegen");
+                frameGenDepth = create(resources, "framegen_depth");
+            } catch (Throwable throwable) {
+                if (frameGen != null) {
+                    frameGen.close();
+                    frameGen = null;
+                }
+                if (frameGenDepth != null) {
+                    frameGenDepth.close();
+                    frameGenDepth = null;
+                }
+                ModernOPT.LOG.error("[ModernOPT] frame generation shaders failed to compile, frame generation disabled",
+                        throwable);
             }
-            if (frameGenDepth != null) {
-                frameGenDepth.close();
-                frameGenDepth = null;
-            }
-            ModernOPT.LOG.error("[ModernOPT] frame generation shaders failed to compile, frame generation disabled",
-                    throwable);
         }
 
         return new ShaderLibrary(
