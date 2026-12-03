@@ -99,6 +99,9 @@ neoForge {
                     || project.hasProperty('benchBaseline')
                     || project.hasProperty('benchTolerance')
                     || project.hasProperty('benchReference')
+                    || project.hasProperty('benchProfile')
+                    || project.hasProperty('benchKeepPosition')
+                    || project.hasProperty('benchNoShots')
             if (benchRequested) {
             systemProperty 'modernopt.bench', 'true'
             if (project.hasProperty('benchStates')) {
@@ -128,11 +131,17 @@ neoForge {
             if (project.hasProperty('benchKeepPosition')) {
                 systemProperty 'modernopt.bench.keepPosition', 'true'
             }
+            if (project.hasProperty('benchNoShots')) {
+                systemProperty 'modernopt.bench.noScreenshots', 'true'
+            }
             // GPU timestamps are a development aid but cost ~10-15% FPS on some drivers.
             // Measure frame rate without them by default; -PbenchProfile enables the stage
             // timers for a separate profile run.
             if (!project.hasProperty('benchProfile')) {
                 systemProperty 'modernopt.bench.nogpu', 'true'
+            }
+            if (project.hasProperty('benchProfile')) {
+                systemProperty 'modernopt.bench.profile', 'true'
             }
             programArgument '--quickPlaySingleplayer'
             programArgument 'ModernOPTTest'
@@ -162,11 +171,17 @@ neoForge {
             if (project.hasProperty('benchKeepPosition')) {
                 systemProperty 'modernopt.bench.keepPosition', 'true'
             }
+            if (project.hasProperty('benchNoShots')) {
+                systemProperty 'modernopt.bench.noScreenshots', 'true'
+            }
             // GPU timestamps are a development aid but cost ~10-15% FPS on some drivers.
             // Measure frame rate without them by default; -PbenchProfile enables the stage
             // timers for a separate profile run.
             if (!project.hasProperty('benchProfile')) {
                 systemProperty 'modernopt.bench.nogpu', 'true'
+            }
+            if (project.hasProperty('benchProfile')) {
+                systemProperty 'modernopt.bench.profile', 'true'
             }
             programArgument '--quickPlaySingleplayer'
             programArgument 'ModernOPTTest'

@@ -24,7 +24,7 @@ actually exercised. Nothing else is installed.
 * 1920x1080 window, render distance 16, simulation distance 5 unless a state says otherwise.
 * World spawn, standing on the ground, fixed yaw/pitch. The harness teleports to spawn at the start
   of every run, so a previous `!walk` state cannot leak its position into the next run; use
-  `-Dmodernopt.bench.keepPosition=true` only for manual inspection.
+  `-PbenchKeepPosition` only for manual inspection.
 * Time set to 6000, weather clear, `doDaylightCycle false`, `tick freeze`.
 * The camera stays still for throughput states. `!panN` rotates at N degrees per tick and `!walkN`
   moves forward at N/100 blocks per tick for motion states.
@@ -40,10 +40,19 @@ option is passed. `runBench` is the explicit benchmark entry point.
   -PbenchWarmup=60 -PbenchSample=160
 ```
 
-Throughput runs disable the GPU stage timers by default because the timer queries and their
-synchronisation cost 10-20 % FPS on current drivers, which understates the renderer's real frame
-rate. Add `-PbenchProfile` to a separate run when the per-stage GPU breakdown is needed; do not
-compare its absolute FPS with a throughput run.
+Throughput runs disable all stage instrumentation by default. GPU timer queries and their
+synchronisation, plus the per-entity/per-layer CPU timers, cost a visible amount of FPS; enabling
+them for a throughput comparison would understate the renderer. Add `-PbenchProfile` to a separate
+run when the per-stage breakdown is needed; do not compare its absolute FPS with a throughput run.
+
+For absolute throughput numbers, run one state per process (or repeat the state as the first state
+of a fresh run). A multi-state run is convenient for quality/A-B comparisons, but some drivers keep
+a different memory/clock state after an MSR2 target resize, so a later state in the same process can
+under-report FPS even though its draw calls, viewport and shader program are identical. The
+historical tables in DOCS.md were collected one scale per process for this reason.
+
+Add `-PbenchNoShots` to skip the per-state screenshots when only frame-time numbers are needed;
+this avoids the PNG readback/encode on the state boundary and keeps a multi-state run cleaner.
 
 The harness focuses the fullscreen window and disables vsync/frame limiting before sampling. If
 Windows refuses the focus request, click the window once; sampling is paused while it is inactive so
@@ -72,19 +81,32 @@ State suffixes used by the harness:
 | `!msaaN` | Audit switch: requests MSAA 2/4/8/16. Ignored while a shader pack is active. |
 | `!ssaa` | Audit switch: requests SSAA. Ignored while a shader pack is active. |
 | `!fxaa` | Audit switch: enables FXAA for the state. |
-| `!drs` | Audit switch: enables MSR2 dynamic resolution for the state. |
 | `!nohist` | Audit switch: forces MSR2's history blend to zero and outputs the reconstructed current frame. Isolates spatial reconstruction from temporal history. |
 | `!nopacktaa` | Audit switch: tells MSR2 the shader pack has no TAA, so MSR2 supplies its own R2 jitter. `!packtaa` restores the default. |
-| `!fg2` / `!fg3` / `!fg4` | Enables frame generation for the state with the given multiplier. Without the suffix frame generation is off, so normal benchmark states remain comparable with 0.8.5. |
-| `!lanczos3` | Uses the wider Lanczos-3 kernel for FSR 1, MSR and MSR2. |
-| `!nolanczos` | Disables Lanczos for FSR 1/MSR and inside MSR2. |
+| `!fg2` / `!fg3` / `!fg4` | Enables frame generation for the state with the given multiplier. Without the suffix frame generation is off, so normal benchmark states stay comparable within the same run. |
+| `!lanczos3` | Uses the wider Lanczos-3 kernel for FSR 1 and MSR2. |
+| `!nolanczos` | Disables Lanczos for FSR 1 and inside MSR2. |
 
 The harness writes `run/bench-results.json` with an environment fingerprint (GPU, driver/GL
 version, Minecraft, NeoForge, mod, shader pack, render distance, window) and, for every state, the
 render scale, upscaler, MSAA/SSAA/FXAA/FP16, MSR2 (Lanczos, motion vectors) and shadow settings,
-mean FPS, displayed FPS (including generated frames), 1% low, p99 and
-worst frame time, shadow drawn/held counts and force reasons, per-stage GPU times when
-`-PbenchProfile` is set, and image metrics.
+mean FPS, `displayedFps`/`presentedFps` (a presentation count derived from generated presents,
+not a monitor scanout measurement), 1% low, p99 and worst frame time, shadow drawn/held counts and
+force reasons, per-stage GPU times and CPU stage times when `-PbenchProfile` is set, and image
+metrics. Profile JSON also contains `renderGpu`, `world`, `upscale`, `presentGpu`, `worldCpu`,
+`upscaleCpu`, `hudCpu`, `presentCpu` and `cpuUnaccountedMs`; `profileMode` identifies runs whose
+FPS must not be compared with a throughput run.
+
+Frame composition in profile mode is logged as:
+`[BENCH][PROFILE] <state> frame <ms> | CPU world <ms> + upscale <ms> + hud <ms> + present <ms> +
+other <ms>`.
+The `other` value is the remainder of the real frame interval and includes game logic, GPU waits,
+driver/present scheduling and anything not covered by the timers. The GPU tree separately labels
+`renderGpu` (the world/render submission inside `RenderFrameEvent.Pre/Post`) and `presentGpu`
+(the final buffer swap at the end of `Window.updateDisplay`, after whole-window/FG presentation);
+they are different parts of the timeline and must not be added blindly. Whole-window
+reconstruction is counted in `upscale`, not in `presentGpu`. Stage totals start when sampling
+starts, not at state entry, so shader compilation and warmup do not leak into the profile JSON.
 
 The screenshot frame is excluded from the frame-time statistics: writing a 1080p PNG stalls that
 frame for hundreds of milliseconds and would otherwise dominate the 1% low.
@@ -99,7 +121,7 @@ reference state first:
 
 ```bash
 ./gradlew runBench -PbenchStates=BILINEAR-100!shadow2,BILINEAR-50!shadow2,\
-NEAREST-50!shadow2,SOFT-50!shadow2,FSR1-50!shadow2,MSR-50!shadow2,\
+NEAREST-50!shadow2,FSR1-50!shadow2,\
 MSR2-42!shadow2,MSR2-50!shadow2,MSR2-67!shadow2 \
   -PbenchWarmup=30 -PbenchSample=40
 ```

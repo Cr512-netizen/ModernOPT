@@ -25,6 +25,11 @@ public abstract class LevelRendererTimingMixin {
     @Inject(method = "renderSectionLayer", at = @At("HEAD"))
     private void modernopt$beginTerrain(RenderType renderType, double x, double y, double z,
             Matrix4f modelView, Matrix4f projection, CallbackInfo callbackInfo) {
+        // Iris calls this method inside the shadow pass too. Counting it as TERRAIN would put
+        // shadow-map rasterisation into both the terrain and the shadow buckets.
+        if (net.cr512.modernopt.render.RenderPipeline.shadowPassActive()) {
+            return;
+        }
         GpuProfiler.begin(GpuProfiler.TERRAIN);
         WorldCpuProfiler.beginTerrain();
     }
@@ -32,6 +37,9 @@ public abstract class LevelRendererTimingMixin {
     @Inject(method = "renderSectionLayer", at = @At("RETURN"))
     private void modernopt$endTerrain(RenderType renderType, double x, double y, double z,
             Matrix4f modelView, Matrix4f projection, CallbackInfo callbackInfo) {
+        if (net.cr512.modernopt.render.RenderPipeline.shadowPassActive()) {
+            return;
+        }
         WorldCpuProfiler.endTerrain();
         GpuProfiler.end(GpuProfiler.TERRAIN);
     }

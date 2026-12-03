@@ -4,7 +4,10 @@
 package net.cr512.modernopt.client;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 import net.cr512.modernopt.compat.ShadowMapResolution;
 import net.cr512.modernopt.config.MsaaLevel;
@@ -57,6 +60,9 @@ public class ModernOptConfigScreen extends Screen {
     private final Screen parent;
     private final List<AbstractWidget> leftColumn = new ArrayList<>();
     private final List<AbstractWidget> rightColumn = new ArrayList<>();
+    /** Widgets disabled by their setting, remembered separately from scroll visibility. */
+    private final Set<AbstractWidget> disabledWidgets =
+            Collections.newSetFromMap(new IdentityHashMap<>());
     private Tab tab = Tab.UPSCALING;
     private int scroll;
     private int contentHeight;
@@ -74,6 +80,7 @@ public class ModernOptConfigScreen extends Screen {
         this.clearWidgets();
         this.leftColumn.clear();
         this.rightColumn.clear();
+        this.disabledWidgets.clear();
         ModernOptSettings.refresh();
 
         int totalWidth = COLUMN_WIDTH * 2 + COLUMN_GAP;
@@ -163,9 +170,6 @@ public class ModernOptConfigScreen extends Screen {
         addLeft(Button.builder(Component.translatable("modernopt.option.temporalPreset"), button -> {
                     ModernOptConfig.RENDER_SCALE_PERCENT.set(42);
                     ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
-                    // DRS's minimum is 50%; leaving it on would immediately raise the preset
-                    // back to 50%. The fixed preset owns the scale.
-                    ModernOptConfig.MSR2_DYNAMIC_RES.set(false);
                     ModernOptSettings.refresh();
                     this.rebuildWidgets();
                 })
@@ -173,7 +177,7 @@ public class ModernOptConfigScreen extends Screen {
                 .build());
 
         addLeft(Button.builder(Component.translatable("modernopt.option.qualityPreset"), button -> {
-                    // FSR 2 Quality uses a 1.5x per-axis upscale. At 67% the internal frame is
+                    // MSR2 Quality uses a 1.5x per-axis upscale. At 67% the internal frame is
                     // 1286x724 for a 1920x1080 window; the extra detail is what closes the gap to
                     // the 50% Performance path.
                     ModernOptConfig.RENDER_SCALE_PERCENT.set(67);
@@ -183,7 +187,6 @@ public class ModernOptConfigScreen extends Screen {
                     ModernOptConfig.MSR2_PACK_TAA.set(true);
                     ModernOptConfig.MSR2_HISTORY_WEIGHT.set(0.60);
                     ModernOptConfig.MSR2_SHARPNESS.set(60);
-                    ModernOptConfig.MSR2_DYNAMIC_RES.set(false);
                     ModernOptSettings.refresh();
                     this.rebuildWidgets();
                 })
@@ -203,7 +206,6 @@ public class ModernOptConfigScreen extends Screen {
                     ModernOptConfig.MSR2_PACK_TAA.set(false);
                     ModernOptConfig.MSR2_HISTORY_WEIGHT.set(0.70);
                     ModernOptConfig.MSR2_SHARPNESS.set(80);
-                    ModernOptConfig.MSR2_DYNAMIC_RES.set(false);
                     ModernOptSettings.refresh();
                     this.rebuildWidgets();
                 })
@@ -221,18 +223,10 @@ public class ModernOptConfigScreen extends Screen {
                 value -> value + "%");
         // Whole-window mode renders the HUD at the internal world resolution; the separate HUD
         // scale only applies to the world-only layout.
-        hudScale.active = !ModernOptSettings.scaleWholeWindow();
+        setEnabled(hudScale, !ModernOptSettings.scaleWholeWindow());
         hudScale.setTooltip(Tooltip.create(
                 Component.translatable("modernopt.option.hudScale.tooltip")));
         addLeft(hudScale);
-
-        addLeft(CycleButton.onOffBuilder(ModernOptSettings.dynamicMovingResolution())
-                .create(0, 0, COLUMN_WIDTH, 20,
-                        Component.translatable("modernopt.option.dynamicMovingResolution"),
-                        (button, value) -> {
-                            ModernOptConfig.DYNAMIC_MOVING_RESOLUTION.set(value);
-                            ModernOptSettings.refresh();
-                        }));
 
         IntSlider particleDistance = new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.particleDistance"), 8, 256,
@@ -246,22 +240,18 @@ public class ModernOptConfigScreen extends Screen {
                 Component.translatable("modernopt.option.particleDistance.tooltip")));
         addLeft(particleDistance);
 
-        addLeft(CycleButton.onOffBuilder(ModernOptSettings.scaleWholeWindow())
-                .create(0, 0, COLUMN_WIDTH, 20, Component.translatable("modernopt.option.scaleWholeWindow"),
-                        (button, value) -> {
-                            ModernOptConfig.SCALE_WHOLE_WINDOW.set(value);
-                            ModernOptSettings.refresh();
-                            this.rebuildWidgets();
-                        }));
-
-        addLeft(new IntSlider(0, 0, COLUMN_WIDTH, 20,
-                Component.translatable("modernopt.option.softness"), 0, 100,
-                ModernOptSettings.softness(),
-                value -> {
-                    ModernOptConfig.SOFTNESS.set(value);
-                    ModernOptSettings.refresh();
-                },
-                value -> value + "%"));
+        CycleButton<Boolean> wholeWindow =
+                CycleButton.onOffBuilder(ModernOptSettings.scaleWholeWindow())
+                        .create(0, 0, COLUMN_WIDTH, 20,
+                                Component.translatable("modernopt.option.scaleWholeWindow"),
+                                (button, value) -> {
+                                    ModernOptConfig.SCALE_WHOLE_WINDOW.set(value);
+                                    ModernOptSettings.refresh();
+                                    this.rebuildWidgets();
+                                });
+        wholeWindow.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.scaleWholeWindow.tooltip")));
+        addLeft(wholeWindow);
 
         addLeft(new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.fsrEasuSharpness"), 0, 100,
@@ -480,7 +470,7 @@ public class ModernOptConfigScreen extends Screen {
                     ModernOptSettings.refresh();
                 },
                 value -> value + "/s");
-        targetUpdates.active = ModernOptSettings.shadowDynamicSkip();
+        setEnabled(targetUpdates, ModernOptSettings.shadowDynamicSkip());
         targetUpdates.setTooltip(Tooltip.create(
                 Component.translatable("modernopt.option.shadowTargetUpdates.tooltip")));
         addLeft(targetUpdates);
@@ -493,7 +483,7 @@ public class ModernOptConfigScreen extends Screen {
                     ModernOptSettings.refresh();
                 },
                 ModernOptConfigScreen::shadowIntervalLabel);
-        manualInterval.active = !ModernOptSettings.shadowDynamicSkip();
+        setEnabled(manualInterval, !ModernOptSettings.shadowDynamicSkip());
         manualInterval.setTooltip(Tooltip.create(
                 Component.translatable("modernopt.option.shadowUpdateInterval.tooltip")));
         addRight(manualInterval);
@@ -523,6 +513,19 @@ public class ModernOptConfigScreen extends Screen {
     private Component disableLabel() {
         return Component.translatable(ModernOptSettings.enabled()
                 ? "modernopt.option.disable" : "modernopt.option.enable");
+    }
+
+    /**
+     * Applies an enabled state that survives the scroll layout. Setting {@code active} directly
+     * before {@link #position} is not enough: position only knows whether the row is on screen.
+     */
+    private void setEnabled(AbstractWidget widget, boolean enabled) {
+        if (enabled) {
+            this.disabledWidgets.remove(widget);
+        } else {
+            this.disabledWidgets.add(widget);
+        }
+        widget.active = enabled;
     }
 
     private void addLeft(AbstractWidget widget) {
@@ -556,7 +559,7 @@ public class ModernOptConfigScreen extends Screen {
         widget.setX(x);
         widget.setY(y);
         widget.visible = y >= this.viewportTop - 1 && y + widget.getHeight() <= this.viewportBottom + 1;
-        widget.active = widget.visible;
+        widget.active = widget.visible && !this.disabledWidgets.contains(widget);
     }
 
     @Override

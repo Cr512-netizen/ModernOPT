@@ -34,7 +34,7 @@ import java.nio.IntBuffer;
  * {@code glBindFramebuffer}. Minecraft caches the currently bound framebuffer; binding
  * behind its back makes the following {@code main.bindWrite(true)} a no-op (the cache still
  * says "the main target is bound"), the spatial pass then writes into the history texture and
- * the real screen is never updated - the classic MSR black screen.</p>
+ * the real screen is never updated - the classic MSR2 black screen.</p>
  */
 public final class MSR2HistoryTarget {
 
@@ -90,7 +90,7 @@ public final class MSR2HistoryTarget {
 
             int status = GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER);
             if (status != GL30C.GL_FRAMEBUFFER_COMPLETE) {
-                throw new IllegalStateException("MSR history framebuffer incomplete: 0x" + Integer.toHexString(status));
+                throw new IllegalStateException("MSR2 history framebuffer incomplete: 0x" + Integer.toHexString(status));
             }
 
             if (i == 0) {

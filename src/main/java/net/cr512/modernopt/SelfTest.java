@@ -48,7 +48,7 @@ public final class SelfTest {
 
     private static final String[] STATES = parseStates(
             System.getProperty("modernopt.bench.states",
-                    "BILINEAR-50,MSR-50,MSR2-50,BILINEAR-50-B,OFF-100"));
+                    "BILINEAR-50,MSR2-50,BILINEAR-50-B,OFF-100"));
 
     private static final int START_TICK = Integer.getInteger("modernopt.bench.start", 160);
     private static final int WARMUP_TICKS = Integer.getInteger("modernopt.bench.warmup", 100);
@@ -78,6 +78,7 @@ public final class SelfTest {
     private static boolean sampling;
     private static boolean windowWarned;
     private static boolean finished;
+    private static boolean profileBannerLogged;
     private static int finishedTick;
     private static long lastFrameNanos;
     private static boolean skipNextFrameSample;
@@ -342,6 +343,7 @@ public final class SelfTest {
             pairState = STATES[state].contains("!pairs") ? STATES[state] : null;
             RenderPipeline.setShadowProbe(pairState != null);
             pairFrames = 0;
+            profileBannerLogged = false;
             GpuProfiler.reset();
             applyState(state);
             stateTicks = 0;
@@ -372,6 +374,9 @@ public final class SelfTest {
         }
 
         if (offset == WARMUP_TICKS) {
+            // FPS samples start here; keep the stage totals aligned with them instead of
+            // averaging the whole warmup (shader compilation, first shadow map, chunk upload).
+            GpuProfiler.resetTotals();
             frameTimes.clear();
             generatedFramesInSample = 0L;
             sampling = true;
@@ -517,6 +522,9 @@ public final class SelfTest {
 
     /** Saves a benchmark screenshot for visual inspection (two per state: start and end). */
     private static void saveScreenshot(Minecraft minecraft, String stateName, String phase) {
+        if (Boolean.getBoolean("modernopt.bench.noScreenshots")) {
+            return;
+        }
         try {
             if (phase.equals("end") && minecraft.player != null) {
                 ModernOPT.LOG.info("[BENCH] end pose {} yaw={} prevYaw={} pitch={} prevPitch={}",
@@ -582,6 +590,23 @@ public final class SelfTest {
         double p99Ms = sorted.get(p99Index) / 1_000_000.0;
         double generatedPerFrame = generatedFramesInSample / (double) sorted.size();
         double displayedFps = (1000.0 / avgMs) * (1.0 + generatedPerFrame);
+        if (GpuProfiler.isProfileMode() && !profileBannerLogged) {
+            profileBannerLogged = true;
+            ModernOPT.LOG.info("[BENCH] profile mode: stage timers are enabled; "
+                    + "treat this state's FPS as a composition sample, not a throughput result");
+        }
+        if (GpuProfiler.isProfileMode()) {
+            java.util.Map<String, Double> stages = GpuProfiler.snapshotCpuStages();
+            double world = stages.getOrDefault("worldCpu", 0.0);
+            double upscale = stages.getOrDefault("upscaleCpu", 0.0);
+            double hud = stages.getOrDefault("hudCpu", 0.0);
+            double present = stages.getOrDefault("presentCpu", 0.0);
+            double other = Math.max(0.0, avgMs - world - upscale - hud - present);
+            ModernOPT.LOG.info(String.format(java.util.Locale.ROOT,
+                    "[BENCH][PROFILE] %s frame %.2f ms | CPU world %.2f + upscale %.2f + "
+                            + "hud %.2f + present %.2f + other %.2f ms",
+                    name, avgMs, world, upscale, hud, present, other));
+        }
         ModernOPT.LOG.info("[BENCH] {}: avg {}/{} fps, displayed {}/{} fps, frame {}/{} ms, "
                         + "1% low {}, worst {} ms, p99 {}, samples {}",
                 name, Math.round(1000.0 / avgMs), String.format("%.1f", 1000.0 / avgMs),
@@ -594,6 +619,11 @@ public final class SelfTest {
         result.put("state", name);
         result.put("avgFps", round(1000.0 / avgMs, 2));
         result.put("displayedFps", round(displayedFps, 2));
+        // displayedFps is a presentation count derived from the game frame rate and the number of
+        // generated presents. It is not a monitor scanout measurement.
+        result.put("presentedFps", round(displayedFps, 2));
+        result.put("presentedFpsSource", "generated present count");
+        result.put("profileMode", GpuProfiler.isProfileMode());
         result.put("generatedFramesPerReal", round(generatedPerFrame, 3));
         result.put("avgFrameMs", round(avgMs, 3));
         result.put("minFrameMs", round(minMs, 3));
@@ -646,8 +676,19 @@ public final class SelfTest {
         result.put("shadowForcedTime", benchEnabled ? forcedTime : 0);
         result.put("shadowForcedCaster", benchEnabled ? forcedCaster : 0);
         result.put("gpuProfilerEnabled", GpuProfiler.isEnabled());
-        result.put("stagesMs", GpuProfiler.snapshotStages());
-        result.put("stagesPerFrameMs", GpuProfiler.snapshotPerFrameStages());
+        if (GpuProfiler.isEnabled()) {
+            result.put("stagesMs", GpuProfiler.snapshotStages());
+            result.put("stagesPerFrameMs", GpuProfiler.snapshotPerFrameStages());
+        }
+        if (GpuProfiler.isProfileMode()) {
+            java.util.Map<String, Double> cpuStages = GpuProfiler.snapshotCpuStages();
+            result.put("cpuStagesMs", cpuStages);
+            double accountedCpu = 0.0;
+            for (double stage : cpuStages.values()) {
+                accountedCpu += stage;
+            }
+            result.put("cpuUnaccountedMs", round(Math.max(0.0, avgMs - accountedCpu), 3));
+        }
         Map<String, Object> image = imageMetrics.get(name);
         if (image != null) {
             result.put("image", image);
@@ -758,6 +799,7 @@ public final class SelfTest {
             root.put("format", 1);
             root.put("timestamp", java.time.Instant.now().toString());
             root.put("fingerprint", fingerprint(minecraft));
+            root.put("profileMode", GpuProfiler.isProfileMode());
             Path directory = minecraft.gameDirectory.toPath();
             root.put("quality", attachImageQuality(directory));
             root.put("states", stateResults);
@@ -958,6 +1000,15 @@ public final class SelfTest {
                 }
             }
 
+            boolean currentProfile = Boolean.TRUE.equals(current.get("profileMode"));
+            if (baseline.has("profileMode")
+                    && baseline.get("profileMode").getAsBoolean() != currentProfile) {
+                ModernOPT.LOG.warn("[BENCH] baseline profileMode {} differs from current {}; "
+                                + "skipping FPS regression checks because the modes are not comparable",
+                        baseline.get("profileMode").getAsBoolean(), currentProfile);
+                return;
+            }
+
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> states = (List<Map<String, Object>>) current.get("states");
             for (Map<String, Object> state : states) {
@@ -1070,7 +1121,15 @@ public final class SelfTest {
     private static void applyState(int index) {
         String name = STATES[index];
         int dash = name.indexOf('-');
-        String mode = dash < 0 ? name : name.substring(0, dash);
+        // Strip every suffix marker, not only the resolution: "MSR2@960x522!shadow1" must still
+        // resolve to MSR2 instead of silently falling back to Bilinear.
+        int modeEnd = name.length();
+        for (int marker : new int[]{name.indexOf('-'), name.indexOf('@'), name.indexOf('!')}) {
+            if (marker >= 0 && marker < modeEnd) {
+                modeEnd = marker;
+            }
+        }
+        String mode = name.substring(0, modeEnd);
         int percent = 100;
         if (dash >= 0) {
             int end = dash + 1;
@@ -1197,12 +1256,26 @@ public final class SelfTest {
             ModernOptConfig.ENABLED.set(false);
             ModernOptConfig.SHOW_OVERLAY.set(false);
         } else {
+            // Keep old state lists working after the Soft/MSR removal: MSR and FSR2 mean the
+            // current temporal upscaler, Soft means Bilinear. Unknown names are logged instead
+            // of silently producing a mislabelled Bilinear run.
+            String normalized = switch (mode.toUpperCase(java.util.Locale.ROOT)) {
+                case "FSR2", "MSR" -> "MSR2";
+                case "SOFT" -> "BILINEAR";
+                default -> mode;
+            };
             UpscalerType selected = UpscalerType.BILINEAR;
+            boolean matched = false;
             for (UpscalerType candidate : UpscalerType.values()) {
-                if (candidate.name().equalsIgnoreCase(mode)) {
+                if (candidate.name().equalsIgnoreCase(normalized)) {
                     selected = candidate;
+                    matched = true;
                     break;
                 }
+            }
+            if (!matched) {
+                ModernOPT.LOG.warn("[BENCH] state {} has unknown upscaler '{}'; using Bilinear",
+                        name, mode);
             }
             configure(percent, selected);
         }
@@ -1223,9 +1296,6 @@ public final class SelfTest {
                     : samples >= 8 ? MsaaLevel.X8
                     : samples >= 4 ? MsaaLevel.X4
                     : samples >= 2 ? MsaaLevel.X2 : MsaaLevel.OFF);
-        }
-        if (name.contains("!drs")) {
-            ModernOptConfig.MSR2_DYNAMIC_RES.set(true);
         }
         // Frame generation audit: !fg2, !fg3 or !fg4. Every other state keeps it
         // off so a normal benchmark run is byte-for-byte comparable with 0.8.5.
@@ -1289,6 +1359,7 @@ public final class SelfTest {
         if (name.contains("!reload")) {
             RenderPipeline.reloadShaders();
         }
+
         // Every state starts with clean temporal history. Jitter phase, kernel and RCAS changes
         // between states must not carry the previous state's accumulated image into the next one.
         RenderPipeline.resetTemporalHistory();
@@ -1298,7 +1369,6 @@ public final class SelfTest {
         ModernOptConfig.ENABLED.set(true);
         ModernOptConfig.RENDER_SCALE_PERCENT.set(percent);
         ModernOptConfig.UPSCALER.set(upscaler);
-        ModernOptConfig.MSR2_DYNAMIC_RES.set(false);
         ModernOptConfig.FSR_EASU_SHARPNESS.set(0);
         ModernOptConfig.FSR_RCAS_SHARPNESS.set(25);
         ModernOptConfig.SSAA.set(false);

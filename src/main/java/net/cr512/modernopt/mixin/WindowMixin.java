@@ -43,12 +43,15 @@ public abstract class WindowMixin {
      */
     @Inject(method = "updateDisplay()V", at = @At("HEAD"))
     private void modernopt$presentWholeWindow(CallbackInfo callbackInfo) {
-        net.cr512.modernopt.render.GpuProfiler.beginPresent();
-        net.cr512.modernopt.render.GpuProfiler.begin(net.cr512.modernopt.render.GpuProfiler.PRESENT);
         if (!net.cr512.modernopt.framegen.FrameGenPipeline.present(
                 net.minecraft.client.Minecraft.getInstance())) {
             RenderPipeline.endWholeWindowFrame();
         }
+        // Start the present timers after reconstruction/FG presentation: UPSCALE is already
+        // timed inside endWholeWindowFrame(), and nesting PRESENT around it would double-count
+        // the same CPU/GPU work in the profile totals.
+        net.cr512.modernopt.render.GpuProfiler.beginPresent();
+        net.cr512.modernopt.render.GpuProfiler.begin(net.cr512.modernopt.render.GpuProfiler.PRESENT);
     }
 
     /** Records the swap wait, which is CPU wall time rather than a GPU timestamp. */

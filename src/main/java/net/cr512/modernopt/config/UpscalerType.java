@@ -9,15 +9,8 @@ public enum UpscalerType {
     BILINEAR("Bilinear", false),
     /** Nearest neighbour. Blocky and cheap, useful for pixel-art packs. */
     NEAREST("Nearest", false),
-    /** 9-tap tent filter with a tunable softening radius. */
-    SOFT("Soft scale", true),
     /** AMD FidelityFX Super Resolution 1: EASU reconstruction + RCAS sharpening. */
     FSR1("FSR 1", true),
-    /**
-     * Temporal reconstruction (formerly MSR): jittered world pass, camera reprojection, history
-     * accumulation, then RCAS. Uses the same sharpness setting as FSR 1.
-     */
-    MSR("MSR", true),
     /**
      * MSR2: output-resolution variance-clipping temporal pass followed by RCAS; falls back to the
      * spatial MSR2 shader when compute is unavailable.

@@ -41,9 +41,9 @@ import org.joml.Vector3f;
  *   <li>{@code GameRenderer#renderLevel} HEAD: bind the scaled target and tell
  *       {@code Minecraft#getMainRenderTarget} to answer with it, so the world, entities,
  *       particles, clouds and post effects all land in the smaller/larger image.</li>
- *   <li>Right before {@code LevelRenderer#renderLevel}: for MSR, offset the projection matrix
+ *   <li>Right before {@code LevelRenderer#renderLevel}: for MSR2, offset the projection matrix
  *       by a sub-pixel R2 jitter and remember the camera pose.</li>
- *   <li>Right before the hand pass: finish the MSR chain into the real main target, so the
+ *   <li>Right before the hand pass: finish the MSR2 chain into the real main target, so the
  *       depth buffer is still available for reprojection and the hand is rendered natively.</li>
  *   <li>{@code GameRenderer#render} right before {@code Gui#render}: the remaining filters
  *       resolve MSAA if needed, run the reconstruction filter into the real main target and
@@ -63,10 +63,6 @@ public final class RenderPipeline {
     private static boolean worldTargetSwapped;
     private static TextureTarget fsrTarget;
     private static TextureTarget fxaaTarget;
-    private static HalfFloatTarget historyA;
-    private static HalfFloatTarget historyB;
-    private static HalfFloatTarget historyFront;
-    private static HalfFloatTarget historyBack;
     private static ShaderLibrary shaders;
     private static boolean shaderFailure;
     private static boolean frameGenShaderFailed;
@@ -99,31 +95,21 @@ public final class RenderPipeline {
     }
     private static boolean loggedIrisSkip;
     private static boolean irisThisFrame;
-    private static boolean loggedIrisDepth;
     private static boolean lastIris;
     private static boolean loggedFabulousSkip;
     private static int lastWidth = -1;
     private static int lastHeight = -1;
 
     /** Temporal upscaling state. */
-    private static boolean msrThisFrame;
-    private static boolean msrActiveThisFrame;
-    private static boolean msrUnsupported;
     private static boolean poseCaptured;
-    private static boolean historyValid;
-    private static boolean loggedMsrActive;
-    private static boolean loggedMsrIris;
-    private static boolean loggedMsrMsaa;
     private static boolean loggedSsaaIris;
-    private static boolean loggedMsrFallback;
     private static boolean loggedProjectionGuard;
-    private static int msrFailureCount;
-    private static boolean msrDepthValidThisFrame = true;
-    private static int irisDepthMisses;
     private static Level lastLevel;
     private static UpscalerType lastUpscaler;
     private static int lastUpscalerPercent = -1;
     private static boolean lastUpscalerSsaa;
+    private static boolean lastWholeWindowPath;
+    private static boolean lastFrameGenPath;
 
     // Reusable objects to avoid allocations per frame
     private static final Matrix4f currentProjection = new Matrix4f();
@@ -185,7 +171,6 @@ public final class RenderPipeline {
     private static UpscalerType cachedUpscaler = UpscalerType.FSR1;
     private static int cachedFsrEasuSharpness = 0;
     private static int cachedFsrRcasSharpness = 25;
-    private static int cachedSoftness = 35;
     private static boolean cachedScaleWholeWindow;
     private static boolean cachedFrameGenEnabled;
     private static boolean loggedFrameGenMsrWorldOnly;
@@ -207,12 +192,6 @@ public final class RenderPipeline {
     private static double cachedMsrDepthThreshold = 0.02;
     private static double cachedMsrHistoryWeight = 0.85;
 
-    // DRS cached settings
-    private static boolean cachedMsrDynamicRes = true;
-    private static int cachedMsrTemporalMinFps = 40;
-    private static int cachedMsrScaleStep = 5;
-    private static int cachedMsrMinScale = 50;
-
     /** Bench-only diagnostic counter for per-frame GL logging. */
     private static int dbgFrameCounter;
 
@@ -231,22 +210,6 @@ public final class RenderPipeline {
      */
     private static int realWindowWidth;
     private static int realWindowHeight;
-
-    /** Camera-movement resolution scaling: 70% becomes 60% while the view changes. */
-    private static final float MOVING_RESOLUTION_FACTOR = 0.85F;
-    private static final int MOVING_RESOLUTION_STILL_FRAMES = 20;
-    private static final double MOVING_RESOLUTION_POS_SQ = 0.0025;
-    private static final float MOVING_RESOLUTION_ROT_DEG = 0.2F;
-    private static boolean movingResolutionPoseValid;
-    private static double movingResolutionLastX;
-    private static double movingResolutionLastY;
-    private static double movingResolutionLastZ;
-    private static float movingResolutionLastYaw;
-    private static float movingResolutionLastPitch;
-    private static boolean movingResolutionActive;
-    private static int movingResolutionStillFrames;
-    private static Object movingResolutionLevel;
-    private static int lastLoggedRenderScale = -1;
 
     /**
      * Set when the world was upscaled and Iris owns the hand pass. Iris draws the first-person
@@ -306,17 +269,6 @@ public final class RenderPipeline {
         return realWindowHeight;
     }
 
-    // DRS state
-    private static int drsCurrentPercent = -1;
-    private static long drsLastAdjustNanos = 0;
-    private static long drsFrameStartNanos = 0;
-    private static long drsAccumulatedFrameTimeNs = 0;
-    private static int drsSampleCount = 0;
-    private static int drsStableFrames = 0;
-    private static final long DRS_ADJUST_INTERVAL_NS = 1_000_000_000L; // 1 second
-    private static final int DRS_STABLE_FRAMES_NEEDED = 60;
-    private static final int DRS_SAMPLE_FRAMES = 30;
-
     // Compute shader support (GL 4.3+)
     private static boolean computeAvailable = false;
     private static Msr2TemporalCompute msrComputeProgram;
@@ -357,7 +309,7 @@ public final class RenderPipeline {
 
     /**
      * Label for the overlay: the upscaler that actually produced the last world frame.
-     * Keeps the UI honest when MSR fell back to FSR 1 (SSAA or a pass failure).
+     * Keeps the UI honest when MSR2 fell back to FSR 1 (SSAA or a pass failure).
      */
     public static String activeUpscalerLabel() {
         UpscalerType requested = ModernOptSettings.upscaler();
@@ -366,12 +318,6 @@ public final class RenderPipeline {
             // upscaler here would claim a pass that never ran; this also covers MSR2, whose
             // 100 % path is an intentional passthrough.
             return "native";
-        }
-        if (requested == UpscalerType.MSR && !msrActiveThisFrame) {
-            return withLanczos(ModernOptSettings.ssaa() ? "MSR off (SSAA)" : "MSR off (FSR 1)");
-        }
-        if (requested == UpscalerType.MSR && !msrDepthValidThisFrame) {
-            return withLanczos("MSR (no depth)");
         }
         if (requested == UpscalerType.FSR1 || requested == UpscalerType.MSR2) {
             return withLanczos(requested.label());
@@ -443,90 +389,6 @@ public final class RenderPipeline {
         motionVectors.record(entity, x, y, z, currentView, currentProjection);
     }
 
-    /**
-     * Tracks whether the camera is moving and computes the resolution for this frame.
-     *
-     * <p>The drop is a single step, not a per-frame regulator: 70% becomes 60% while the view
-     * changes, and the configured value is restored after a short stillness period. A small
-     * hysteresis keeps a slow walk or a tiny mouse movement from resizing the target every frame.
-     * </p>
-     */
-    private static void updateMovingResolution(Minecraft minecraft) {
-        if (movingResolutionLevel != minecraft.level) {
-            movingResolutionLevel = minecraft.level;
-            movingResolutionPoseValid = false;
-            movingResolutionActive = false;
-            movingResolutionStillFrames = 0;
-        }
-        if (!ModernOptSettings.dynamicMovingResolution()) {
-            movingResolutionActive = false;
-            movingResolutionStillFrames = 0;
-            movingResolutionPoseValid = false;
-            lastLoggedRenderScale = -1;
-            return;
-        }
-        Camera camera = minecraft.gameRenderer == null ? null : minecraft.gameRenderer.getMainCamera();
-        if (camera == null) {
-            movingResolutionActive = false;
-            movingResolutionPoseValid = false;
-            return;
-        }
-        net.minecraft.world.phys.Vec3 position = camera.getPosition();
-        float yaw = camera.getYRot();
-        float pitch = camera.getXRot();
-        if (!movingResolutionPoseValid) {
-            movingResolutionPoseValid = true;
-            movingResolutionActive = false;
-            movingResolutionStillFrames = 0;
-        } else {
-            double dx = position.x - movingResolutionLastX;
-            double dy = position.y - movingResolutionLastY;
-            double dz = position.z - movingResolutionLastZ;
-            double distanceSq = dx * dx + dy * dy + dz * dz;
-            float dyaw = Math.abs(yaw - movingResolutionLastYaw);
-            if (dyaw > 180.0F) {
-                dyaw = 360.0F - dyaw;
-            }
-            float dpitch = Math.abs(pitch - movingResolutionLastPitch);
-            boolean moved = distanceSq > MOVING_RESOLUTION_POS_SQ
-                    || dyaw > MOVING_RESOLUTION_ROT_DEG
-                    || dpitch > MOVING_RESOLUTION_ROT_DEG;
-            if (moved) {
-                movingResolutionActive = true;
-                movingResolutionStillFrames = 0;
-            } else if (++movingResolutionStillFrames >= MOVING_RESOLUTION_STILL_FRAMES) {
-                movingResolutionActive = false;
-            }
-        }
-        movingResolutionLastX = position.x;
-        movingResolutionLastY = position.y;
-        movingResolutionLastZ = position.z;
-        movingResolutionLastYaw = yaw;
-        movingResolutionLastPitch = pitch;
-    }
-
-    /** Configured scale, reduced by 15% while the camera is moving. */
-    private static int effectiveRenderScale() {
-        if (!ModernOptSettings.dynamicMovingResolution() || !movingResolutionActive) {
-            return cachedRenderScale;
-        }
-        return Math.max(25, Math.round(cachedRenderScale * MOVING_RESOLUTION_FACTOR));
-    }
-
-    private static void logMovingResolution(int effective) {
-        if (!ModernOptSettings.dynamicMovingResolution()) {
-            lastLoggedRenderScale = -1;
-            return;
-        }
-        if (effective != lastLoggedRenderScale) {
-            if (lastLoggedRenderScale >= 0) {
-                ModernOPT.LOG.debug("[ModernOPT] dynamic resolution {}% -> {}%",
-                        lastLoggedRenderScale, effective);
-            }
-            lastLoggedRenderScale = effective;
-        }
-    }
-
     /** Called at the head of {@code GameRenderer#renderLevel}. */
     public static void beginWorldFrame() {
         WorldCpuProfiler.noteWorldFrame();
@@ -540,7 +402,6 @@ public final class RenderPipeline {
         frameGenMotionHeight = 0;
         net.cr512.modernopt.framegen.FrameGenPipeline.beginFrame();
         worldActive = false;
-        msrThisFrame = false;
         msr2ThisFrame = false;
         msr2ActiveThisFrame = false;
         poseCaptured = false;
@@ -575,10 +436,6 @@ public final class RenderPipeline {
             resetHistory();
             resetMsr2History();
             lastUpscaler = null;
-            // Do not compare the first camera pose of a new world with the previous dimension.
-            movingResolutionPoseValid = false;
-            movingResolutionActive = false;
-            movingResolutionStillFrames = 0;
             // Do not carry a held shadow map across a dimension/world change.
             shadowHoldResetTargets();
         }
@@ -600,6 +457,18 @@ public final class RenderPipeline {
 
         // Fast settings cache - only refresh when actually changed
         cacheSettings();
+
+        // Whole-window and world-only feed different pixels into the temporal history (the
+        // whole-window path includes the hand/HUD). Frame generation also changes what the
+        // history contains, so switching either path must not reuse the old accumulation.
+        boolean pathChanged = cachedScaleWholeWindow != lastWholeWindowPath
+                || cachedFrameGenEnabled != lastFrameGenPath;
+        if (pathChanged) {
+            lastWholeWindowPath = cachedScaleWholeWindow;
+            lastFrameGenPath = cachedFrameGenEnabled;
+            resetHistory();
+            resetMsr2History();
+        }
 
         updateShadowEffectiveInterval();
         // Detection alone does not compile the program: the first switch to MSR2 after launch
@@ -628,15 +497,6 @@ public final class RenderPipeline {
                         ModernOptSettings.shadowDynamicSkip());
             }
         }
-        updateMovingResolution(minecraft);
-
-        // Dynamic Resolution Scaling (DRS) for MSR2. It has to run before the
-        // whole-window branch: that branch returns early and used to make DRS a
-        // no-op for every scale below 100%, which is exactly where it matters.
-        if (cachedMsrEnabled && cachedMsrDynamicRes) {
-            applyDrs();
-        }
-
         if (cachedScaleWholeWindow && beginWholeWindowFrame(minecraft)) {
             return;
         }
@@ -670,17 +530,6 @@ public final class RenderPipeline {
                         + "(the pack owns the post chain)");
             }
         }
-        boolean msrWanted = requested == UpscalerType.MSR && !cachedSsaa;
-        if (requested == UpscalerType.MSR && iris && !loggedMsrIris) {
-            loggedMsrIris = true;
-            ModernOPT.LOG.info("[ModernOPT] MSR is active with the Iris shader pack: using Iris depth for "
-                    + "reprojection and letting the pack's own temporal filter handle sub-pixel jitter");
-        }
-        if (msrWanted && cachedMsaaSamples > 1 && !loggedMsrMsaa) {
-            loggedMsrMsaa = true;
-            ModernOPT.LOG.info("[ModernOPT] MSAA is off in MSR mode (the temporal pass needs a single sampled depth buffer)");
-        }
-
         int samples = cachedMsaaSamples;
         if (samples > 1) {
             if (isFabulous(minecraft)) {
@@ -694,38 +543,18 @@ public final class RenderPipeline {
                 logIrisOnce("MSAA is off while an Iris shader pack is active");
             }
         }
-        if (msrWanted) {
-            samples = 1;
-        }
-
         if (iris) {
             logIrisOnce("shader pack detected, scaling the Iris pipeline as well");
         }
 
-        if (msrWanted && (!ensureShaders(minecraft) || shaders == null || !shaders.hasTemporal())) {
-            if (shaders == null || !shaders.isValid()) {
-                return;
-            }
-            msrUnsupported = true;
-            msrWanted = false;
-            if (!loggedMsrFallback) {
-                loggedMsrFallback = true;
-                ModernOPT.LOG.warn("[ModernOPT] MSR temporal pass unavailable, falling back to FSR 1");
-            }
-        }
-
-        int effectiveScale = effectiveRenderScale();
-        logMovingResolution(effectiveScale);
-        int[] size = RenderScaleMath.targetSize(windowWidth, windowHeight, effectiveScale,
+        int[] size = RenderScaleMath.targetSize(windowWidth, windowHeight, cachedRenderScale,
                 cachedSsaa, RenderSystem.maxSupportedTextureSize());
 
-        // MSR2 takes priority over other upscalers when enabled
+        // MSR2's temporal pass needs a single-sampled depth buffer.
         if (cachedMsrEnabled) {
-            // MSR uses the same scaled target but different reconstruction
-            // Force single sample for MSR temporal pass
+            // Force a single sample for the MSR2 temporal pass.
             samples = 1;
-            msrWanted = false;
-            // At 100% render scale there is nothing to reconstruct: MSR must be a pure
+            // At 100% render scale there is nothing to reconstruct: MSR2 must be a pure
             // passthrough here so it can never be slower than native rendering. SSAA is the
             // exception: it deliberately allocates a 2x target even though the scale is 100%.
             if (!cachedFrameGenEnabled && !cachedSsaa
@@ -738,7 +567,7 @@ public final class RenderPipeline {
         }
 
         boolean useful = size[0] != windowWidth || size[1] != windowHeight || samples > 1
-                || cachedFxaa || msrWanted || cachedMsrEnabled || cachedFrameGenEnabled;
+                || cachedFxaa || cachedMsrEnabled || cachedFrameGenEnabled;
         if (!useful) {
             resetHistory();
             resetMsr2History();
@@ -753,7 +582,7 @@ public final class RenderPipeline {
             return;
         }
 
-        // Reset temporal history before allocating/reallocating the MSR targets. Resetting after
+        // Reset temporal history before allocating/reallocating the MSR2 targets. Resetting after
         // ensureMSR2HistoryTargets() would destroy the freshly created ping-pong pair.
         int outputWidth = minecraft.getMainRenderTarget().width;
         int outputHeight = minecraft.getMainRenderTarget().height;
@@ -766,31 +595,27 @@ public final class RenderPipeline {
                     ModernOptSettings.msr2Lanczos() ? "on" : "off");
         }
         rememberUpscalerSettings(requested);
-        if (!msrWanted) {
-            resetHistory();
-        } else if (settingsChanged) {
-            resetHistory();
-        }
         if (settingsChanged) {
-            // MSR history must not survive a scale or upscaler change either.
+            resetHistory();
             resetMsr2History();
         }
 
-        // Initialize MSR history targets if needed. The colour/depth history now lives at the
+        // Initialize MSR2 history targets if needed. The colour/depth history lives at the
         // output resolution (RGBA16F + R16UI), so the temporal pass does not throw away the
         // detail it just accumulated when the spatial pass upsamples.
         if (cachedMsrEnabled) {
-            ensureMSR2HistoryTargets(outputWidth, outputHeight);
+            // Without compute MSR2 takes the spatial fallback; allocating output-resolution
+            // history targets there wastes ~40 MiB and can disturb later target allocation.
+            if (computeAvailable && msrComputeProgram != null) {
+                ensureMSR2HistoryTargets(outputWidth, outputHeight);
+            }
             msr2ThisFrame = true;
-            msrWanted = false;
         }
 
         scaled.setLinearFilter(requested != UpscalerType.NEAREST);
-        msrThisFrame = msrWanted;
         // Plain spatial modes do not need the MSAA/FP16/history plumbing of ScaledRenderTarget.
         // Use the minimal target for those and keep the advanced target dormant as a fallback.
         boolean useFastTarget = !cachedMsrEnabled
-                && !msrWanted
                 && !cachedSsaa
                 && samples == 1
                 && !ModernOptSettings.fp16World();
@@ -807,12 +632,6 @@ public final class RenderPipeline {
             if (worldTarget.filterMode != filterMode) {
                 worldTarget.setFilterMode(filterMode);
             }
-        }
-        if (msrWanted && !msrUnsupported) {
-            // The temporal history lives in output resolution. Allocate it here: switching to
-            // MSR at runtime used to reach reconstructMsr() with null history targets and
-            // silently fall back to FSR 1 for the rest of the session.
-            ensureHistoryTargets(outputWidth, outputHeight);
         }
         worldActive = true;
         lastFrameScaled = true;
@@ -853,73 +672,6 @@ public final class RenderPipeline {
             ModernOPT.LOG.info("[BENCH][GL] begin {}", debugGlState());
         }
 
-        if (msrThisFrame && !loggedMsrActive) {
-            loggedMsrActive = true;
-            ModernOPT.LOG.info("[ModernOPT] MSR temporal upscaling active ({}x{} -> {}x{}, camera-reconstructed motion)",
-                    scaled.width, scaled.height, outputWidth, outputHeight);
-        }
-    }
-    
-    /** Apply Dynamic Resolution Scaling based on real frame time. */
-    private static void applyDrs() {
-        if (drsCurrentPercent < 0) {
-            drsCurrentPercent = cachedRenderScale;
-        }
-
-        // Accumulate real frame time
-        long now = System.nanoTime();
-        if (drsFrameStartNanos == 0) {
-            drsFrameStartNanos = now;
-            return;
-        }
-        drsAccumulatedFrameTimeNs += (now - drsFrameStartNanos);
-        drsFrameStartNanos = now;
-        drsSampleCount++;
-
-        if (drsSampleCount < DRS_SAMPLE_FRAMES) {
-            return;
-        }
-
-        // Compute average frame time and FPS over the sample window
-        double avgFrameTimeMs = (drsAccumulatedFrameTimeNs / (double) drsSampleCount) / 1_000_000.0;
-        double fps = 1000.0 / avgFrameTimeMs;
-        drsSampleCount = 0;
-        drsAccumulatedFrameTimeNs = 0;
-
-        long adjustNow = System.nanoTime();
-        if (adjustNow - drsLastAdjustNanos < DRS_ADJUST_INTERVAL_NS) {
-            return;
-        }
-        drsLastAdjustNanos = adjustNow;
-
-        int minScale = Math.min(cachedMsrMinScale, cachedRenderScale);
-        int step = cachedMsrScaleStep;
-        int tempMinFps = cachedMsrTemporalMinFps;
-
-        // Lower scale immediately if FPS drops below threshold
-        if (fps < tempMinFps && drsCurrentPercent > minScale) {
-            drsCurrentPercent = Math.max(minScale, drsCurrentPercent - step);
-            drsStableFrames = 0;
-        } else if (fps >= tempMinFps * 1.2) {
-            // Raise scale gradually when stable (1.2x headroom)
-            drsStableFrames++;
-            if (drsStableFrames >= DRS_STABLE_FRAMES_NEEDED && drsCurrentPercent < cachedRenderScale) {
-                drsCurrentPercent = Math.min(cachedRenderScale, drsCurrentPercent + step);
-                drsStableFrames = 0;
-            }
-        } else {
-            drsStableFrames = 0;
-        }
-
-        // Clamp to valid range
-        drsCurrentPercent = Math.max(minScale, Math.min(100, drsCurrentPercent));
-
-        // Apply to cachedRenderScale if DRS changed it
-        if (drsCurrentPercent != cachedRenderScale) {
-            cachedRenderScale = drsCurrentPercent;
-            ModernOPT.LOG.info("[ModernOPT] DRS: adjusted render scale to {}% (FPS: {})",
-                    drsCurrentPercent, String.format(java.util.Locale.ROOT, "%.1f", fps));
-        }
     }
     
     /** Cache settings to avoid repeated field access */
@@ -931,7 +683,6 @@ public final class RenderPipeline {
         cachedUpscaler = ModernOptSettings.upscaler();
         cachedFsrEasuSharpness = ModernOptSettings.fsrEasuSharpness();
         cachedFsrRcasSharpness = ModernOptSettings.fsrRcasSharpness();
-        cachedSoftness = ModernOptSettings.softness();
         cachedScaleWholeWindow = ModernOptSettings.scaleWholeWindow();
         cachedFrameGenEnabled = ModernOptSettings.frameGenEnabled();
 
@@ -954,29 +705,23 @@ public final class RenderPipeline {
         cachedMsrSharpness = ModernOptSettings.msr2Sharpness();
         cachedMsrDepthThreshold = ModernOptSettings.msr2DepthThreshold();
         cachedMsrHistoryWeight = ModernOptSettings.msr2HistoryWeight();
-
-        // DRS
-        cachedMsrDynamicRes = ModernOptSettings.msr2DynamicRes();
-        cachedMsrTemporalMinFps = ModernOptSettings.msr2TemporalMinFps();
-        cachedMsrScaleStep = ModernOptSettings.msr2ScaleStep();
-        cachedMsrMinScale = ModernOptSettings.msr2MinScale();
         if (cachedMsrEnabled && !computeAvailable) {
             try {
                 computeAvailable = org.lwjgl.opengl.GL.getCapabilities().OpenGL43;
                 if (computeAvailable) {
-                    ModernOPT.LOG.info("[ModernOPT] MSR: GL 4.3+ compute shaders available");
+                    ModernOPT.LOG.info("[ModernOPT] MSR2: GL 4.3+ compute shaders available");
                 } else {
-                    ModernOPT.LOG.info("[ModernOPT] MSR: GL 4.3+ not available, using spatial fallback");
+                    ModernOPT.LOG.info("[ModernOPT] MSR2: GL 4.3+ not available, using spatial fallback");
                 }
             } catch (Throwable t) {
                 computeAvailable = false;
-                ModernOPT.LOG.warn("[ModernOPT] MSR: compute detection failed", t);
+                ModernOPT.LOG.warn("[ModernOPT] MSR2: compute detection failed", t);
             }
         }
     }
 
     /**
-     * Applies the MSR sub-pixel jitter to the projection matrix that is about to be used by the
+     * Applies the MSR2 sub-pixel jitter to the projection matrix that is about to be used by the
      * world pass and records the pose needed for reprojection.
      *
      * <p>Called from the {@code LevelRenderer#renderLevel} call site, i.e. after vanilla applied
@@ -987,11 +732,11 @@ public final class RenderPipeline {
         net.cr512.modernopt.framegen.FrameGenPipeline.capturePose(camera, projection);
         RenderTarget source = wholeWindowActive
                 ? Minecraft.getInstance().getMainRenderTarget() : scaled;
-        if (!msrThisFrame && !msr2ThisFrame || source == null) {
+        if (!msr2ThisFrame || source == null) {
             return projection;
         }
 
-        // Capture camera pose for both MSR (reprojection + jitter) and MSR2 (reprojection + jitter).
+        // Capture the MSR2 camera pose for reprojection and jitter.
         tempQuat.set(camera.rotation()).conjugate();
         currentView.set(tempQuat);
         currentProjection.set(projection);
@@ -1005,16 +750,15 @@ public final class RenderPipeline {
             jitterY = 0.0F;
             if (!loggedProjectionGuard) {
                 loggedProjectionGuard = true;
-                ModernOPT.LOG.debug("[ModernOPT] skipping MSR on a degenerate projection matrix (first frame)");
+                ModernOPT.LOG.debug("[ModernOPT] skipping MSR2 on a degenerate projection matrix (first frame)");
             }
             return projection;
         }
 
-        if (irisThisFrame && (!msr2ThisFrame || ModernOptSettings.msr2PackTaa())) {
-            // The pack's temporal AA already resolves sub-pixel detail. Adding MSR (or MSR2)
-            // jitter on top makes both stages compensate the same offset and costs static
-            // sharpness. MSR always lets the pack own jitter; MSR2 does the same unless the user
-            // says the pack has TAA disabled, in which case MSR2 supplies the only jitter.
+        if (irisThisFrame && ModernOptSettings.msr2PackTaa()) {
+            // The pack's temporal AA already resolves sub-pixel detail. Adding MSR2 jitter on
+            // top makes both stages compensate the same offset and costs static sharpness.
+            // MSR2 supplies jitter only when the user says the pack has TAA disabled.
             jitterX = 0.0F;
             jitterY = 0.0F;
             // The pack owns the jitter, but MSR2 still needs the captured pose to accumulate
@@ -1053,8 +797,8 @@ public final class RenderPipeline {
     /**
      * Called right before the vanilla hand pass. Both temporal upscalers have to finish here:
      * the hand pass clears the depth buffer, which the temporal pass still needs, and the hand
-     * itself should stay at native resolution. Previously only MSR stopped here; MSR ran
-     * after the hand and therefore read an already-cleared (all-sky) depth buffer.
+     * itself should stay at native resolution. An earlier temporal implementation ran after the
+     * hand and therefore read an already-cleared (all-sky) depth buffer.
      */
     public static void finishBeforeHand() {
         if (!worldActive || frameWorldTarget == null) {
@@ -1778,16 +1522,19 @@ public final class RenderPipeline {
         if (!worldActive || world == null) {
             return;
         }
-        GpuProfiler.end(GpuProfiler.WORLD);
+        // Close the CPU span before reading the GPU query: a driver-side query wait must not be
+        // charged to world submission time.
         GpuProfiler.endCpuWorld();
-        GpuProfiler.begin(GpuProfiler.UPSCALE);
+        GpuProfiler.end(GpuProfiler.WORLD);
+        if (!wholeWindowActive) {
+            GpuProfiler.begin(GpuProfiler.UPSCALE);
+            GpuProfiler.beginCpuUpscale();
+        }
         if ((dbgFrameCounter % 240) == 0) {
             ModernOPT.LOG.info("[BENCH][GL] end {}", debugGlState());
         }
 
-        boolean temporal = msrThisFrame && poseCaptured && !msrUnsupported;
         boolean jittered = poseCaptured;
-        msrActiveThisFrame = temporal;
 
         if (wholeWindowActive) {
             // Capture the clean world before the hand and HUD are drawn. Frame
@@ -1804,7 +1551,6 @@ public final class RenderPipeline {
             // bypassed by a plain window blit.
             worldActive = false;
             restoreProjection(jittered);
-            GpuProfiler.end(GpuProfiler.UPSCALE);
             return;
         }
 
@@ -1813,15 +1559,11 @@ public final class RenderPipeline {
         // Put the real target back before reading it: reconstruction, the hand and the HUD all
         // have to see the native target, not the small world field.
         restoreMainTarget();
-        msrThisFrame = false;
         poseCaptured = false;
 
-        // Handle MSR2
         if (msr2ThisFrame) {
             msr2ActiveThisFrame = true;
             msr2ThisFrame = false;
-            // MSR2 jitters the projection as well; `jittered` was captured from poseCaptured
-            // above, so the hand and the GUI receive the unjittered matrix in the finally block.
         }
 
         Minecraft minecraft = Minecraft.getInstance();
@@ -1830,6 +1572,7 @@ public final class RenderPipeline {
             restoreProjection(jittered);
             main.bindWrite(true);
             frameWorldTarget = null;
+            GpuProfiler.endCpuUpscale();
             GpuProfiler.end(GpuProfiler.UPSCALE);
             return;
         }
@@ -1839,41 +1582,21 @@ public final class RenderPipeline {
             if (world == scaled && scaled != null) {
                 scaled.resolveMsaa();
             }
-            if (temporal) {
-                try {
-                    reconstructMsr(main, world);
-                    msrFailureCount = 0;
-                } catch (Throwable throwable) {
-                    resetHistory();
-                    msrActiveThisFrame = false;
-                    msrFailureCount++;
-                    if (msrFailureCount >= 3) {
-                        msrUnsupported = true;
-                    }
-                    if (!loggedMsrFallback) {
-                        loggedMsrFallback = true;
-                        ModernOPT.LOG.error("[ModernOPT] MSR pass failed, falling back to FSR 1"
-                                + (msrFailureCount >= 3 ? " for this session" : " for this frame"), throwable);
-                    } else {
-                        ModernOPT.LOG.error("[ModernOPT] MSR pass failed again (loggedMsrFallback already true): " + throwable.getMessage());
-                    }
-                    reconstructSpatial(main, world);
-                }
-            } else if (msr2ActiveThisFrame) {
+            if (msr2ActiveThisFrame) {
                 try {
                     reconstructMsr2(main, world);
-                    msrFailureCount = 0; // reuse: reset failure counter on success
                 } catch (Throwable throwable) {
                     msrShaderFailure = true;
-                    // Never leave the MSR history FBO / compute program / image units bound:
-                    // the FSR 1 fallback below must draw into the real main target.
+                    // Never leave the MSR2 history FBO / compute program / image units bound:
+                    // the spatial fallback below must draw into the real main target.
                     releaseMsrState(main);
                     resetMsr2History();
-                    ModernOPT.LOG.error("[ModernOPT] MSR2 pass failed, falling back to FSR 1", throwable);
+                    ModernOPT.LOG.error("[ModernOPT] MSR2 pass failed, falling back to spatial", throwable);
                     try {
                         reconstructSpatial(main, world);
                     } catch (Throwable fallbackFailure) {
-                        ModernOPT.LOG.error("[ModernOPT] FSR 1 fallback after MSR failure also failed", fallbackFailure);
+                        ModernOPT.LOG.error("[ModernOPT] spatial fallback after MSR2 failure also failed",
+                                fallbackFailure);
                     }
                 }
                 msr2ActiveThisFrame = false;
@@ -1905,6 +1628,7 @@ public final class RenderPipeline {
             // scale, so the hand is redrawn natively right after this frame is upscaled.
             deferredHandThisFrame = irisThisFrame;
             frameWorldTarget = null;
+            GpuProfiler.endCpuUpscale();
             GpuProfiler.end(GpuProfiler.UPSCALE);
         }
     }
@@ -1915,137 +1639,8 @@ public final class RenderPipeline {
         }
     }
 
-    /**
-     * MSR chain: EASU to output resolution, temporal accumulation against the reprojected
-     * history, then RCAS (and optionally FXAA). Runs in the output resolution for the whole
-     * temporal stage, so the history is not limited by the internal resolution.
-     */
-    private static void reconstructMsr(RenderTarget main, RenderTarget source) {
-        ShaderLibrary library = shaders;
-        if (library == null || library.temporal == null) {
-            throw new IllegalStateException("temporal shader is not available");
-        }
-        HalfFloatTarget read = historyFront;
-        HalfFloatTarget write = historyBack;
-        if (read == null || write == null) {
-            throw new IllegalStateException("history targets are not allocated");
-        }
 
-        int outWidth = main.width;
-        int outHeight = main.height;
-        int sourceWidth = source.width;
-        int sourceHeight = source.height;
-        int sourceTexture = source.getColorTextureId();
-        int depthTexture = source.getDepthTextureId();
-        boolean depthValid = true;
-        if (irisThisFrame) {
-            int irisDepth = IrisCompat.depthTextureId();
-            if (irisDepth > 0) {
-                depthTexture = irisDepth;
-                irisDepthMisses = 0;
-            } else {
-                depthValid = false;
-                irisDepthMisses++;
-                if (irisDepthMisses >= 60 && !loggedIrisDepth) {
-                    loggedIrisDepth = true;
-                    ModernOPT.LOG.warn("[ModernOPT] Iris depth texture is unavailable after 60 frames; "
-                            + "MSR reprojection is rotation-only (disocclusion test disabled)");
-                }
-            }
-        } else {
-            irisDepthMisses = 0;
-        }
-        msrDepthValidThisFrame = depthValid;
-
-        currentProjection.invert(inverseProjection);
-        if (!inverseProjection.isFinite()) {
-            throw new IllegalStateException("projection matrix is not invertible");
-        }
-        
-        // Cache the inverse for potential reuse (only recompute when projection changes)
-        if (cachedProjection == null || !currentProjection.equals(cachedProjection)) {
-            cachedProjection = new Matrix4f(currentProjection);
-            cachedInverseProjection = new Matrix4f(inverseProjection);
-        }
-
-        boolean useHistory = historyValid;
-        tempVec3.set((float) (currentCameraX - previousCameraX),
-                (float) (currentCameraY - previousCameraY),
-                (float) (currentCameraZ - previousCameraZ));
-        if (tempVec3.x * tempVec3.x + tempVec3.y * tempVec3.y + tempVec3.z * tempVec3.z > 64.0 * 64.0) {
-            // Teleport or dimension change: do not smear the old image across the new position.
-            useHistory = false;
-        }
-
-        TextureTarget easu = ensureIntermediates(outWidth, outHeight, true);
-        float rcasSharpness = cachedFsrRcasSharpness / 100.0F;
-        boolean fxaa = cachedFxaa;
-        boolean useLanczos = ModernOptSettings.msr2Lanczos() && library.hasLanczos();
-        ShaderInstance primary = useLanczos ? library.lanczos : library.easu;
-        float primaryParam = useLanczos ? (ModernOptSettings.msr2Lanczos3() ? 3.0F : 2.0F) : 0.0F;
-        // MSR's temporal pass applies the jitter offset itself when it samples the EASU output.
-        setUniform2f(library.easu, "Jitter", 0.0F, 0.0F);
-
-        ShaderLibrary.beginPassState();
-        try {
-            easu.bindWrite(true);
-            if (useLanczos) {
-                ShaderLibrary.drawLanczos(primary, sourceTexture, depthTexture,
-                        sourceWidth, sourceHeight, outWidth, outHeight,
-                        primaryParam, depthValid);
-            } else {
-                ShaderLibrary.draw(primary, sourceTexture, sourceWidth, sourceHeight,
-                        outWidth, outHeight, primaryParam, 0.0F);
-            }
-
-            write.bindWrite(true);
-            ShaderLibrary.drawTemporal(library.temporal,
-                    easu.getColorTextureId(), read.getColorTextureId(), depthTexture,
-                    sourceWidth, sourceHeight, outWidth, outHeight,
-                    inverseProjection, previousProjection, currentView, previousView,
-                    tempVec3.x, tempVec3.y, tempVec3.z,
-                    jitterX, jitterY,
-                    useHistory, depthValid, irisThisFrame,
-                    0.10F, 0.60F, 0.05F);
-
-            // The write target is now the newest history; ping-pong them for the next frame.
-            historyFront = write;
-            historyBack = read;
-
-            if (fxaa) {
-                TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
-                post.bindWrite(true);
-                ShaderLibrary.draw(library.rcas, write.getColorTextureId(), outWidth, outHeight,
-                        outWidth, outHeight, rcasSharpness, 0.0F);
-                main.bindWrite(true);
-                ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight,
-                        outWidth, outHeight, 0.0F, 0.0F);
-            } else {
-                main.bindWrite(true);
-                ShaderLibrary.draw(library.rcas, write.getColorTextureId(), outWidth, outHeight,
-                        outWidth, outHeight, rcasSharpness, 0.0F);
-            }
-        } finally {
-            ShaderLibrary.endPassState();
-            main.bindWrite(true);
-        }
-
-        historyValid = true;
-        previousProjection.set(currentProjection);
-        previousView.set(currentView);
-        previousCameraX = currentCameraX;
-        previousCameraY = currentCameraY;
-        previousCameraZ = currentCameraZ;
-
-        if (outWidth != lastWidth || outHeight != lastHeight) {
-            lastWidth = outWidth;
-            lastHeight = outHeight;
-            ModernOPT.LOG.info("[ModernOPT] presenting {}x{} world image at {}x{} (MSR)",
-                    sourceWidth, sourceHeight, outWidth, outHeight);
-        }
-    }
-
-    /** Spatial reconstruction used by every non-temporal mode, and by the MSR fallback. */
+    /** Spatial reconstruction used by every non-temporal mode, and by the MSR2 fallback. */
     private static void reconstructSpatial(RenderTarget main, RenderTarget source) {
         if (source == null) {
             throw new IllegalStateException("world target is not allocated");
@@ -2056,21 +1651,19 @@ public final class RenderPipeline {
         int sourceWidth = source.width;
         int sourceHeight = source.height;
 
-        float softness = cachedSoftness / 100.0F;
         UpscalerType upscaler = cachedUpscaler;
         float rcasSharpness = (upscaler == UpscalerType.MSR2
                 ? cachedMsrSharpness : cachedFsrRcasSharpness) / 100.0F;
         boolean fxaa = cachedFxaa;
         ShaderLibrary library = shaders;
-        // FSR 1 / MSR / MSR2 render an unjittered frame; only the MSR2 temporal prepass de-jitters EASU.
+        // FSR 1 / MSR2 render an unjittered frame; only the MSR2 temporal prepass de-jitters EASU.
         setUniform2f(library.easu, "Jitter", 0.0F, 0.0F);
         boolean lanczosAvailable = library != null && library.hasLanczos();
-        boolean useLanczos = (upscaler == UpscalerType.FSR1 || upscaler == UpscalerType.MSR
+        boolean useLanczos = (upscaler == UpscalerType.FSR1
                 || upscaler == UpscalerType.MSR2) && ModernOptSettings.msr2Lanczos() && lanczosAvailable;
         float lanczosRadius = ModernOptSettings.msr2Lanczos3() ? 3.0F : 2.0F;
         boolean fsr1Path = !cachedSsaa
-                && (upscaler == UpscalerType.FSR1 || upscaler == UpscalerType.MSR
-                    || upscaler == UpscalerType.MSR2);
+                && (upscaler == UpscalerType.FSR1 || upscaler == UpscalerType.MSR2);
 
         // At small upscale factors (~1.25x), EASU is slower than bilinear - use simpler filter
         float upscale = (float) outWidth / (float) sourceWidth;
@@ -2087,12 +1680,12 @@ public final class RenderPipeline {
                     if (fxaa) {
                         TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                         post.bindWrite(true);
-                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, softness, 0.0F);
+                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                         main.bindWrite(true);
                         ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                     } else {
                         main.bindWrite(true);
-                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, softness, 0.0F);
+                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                     }
                 } else if (!fxaa && rcasSharpness <= 0.0F) {
                     // No sharpening requested: EASU can write straight into the real main target.
@@ -2133,16 +1726,15 @@ public final class RenderPipeline {
                 }
             } else {
                 ShaderInstance filter = cachedSsaa ? library.box : filterFor(library, upscaler);
-                float filterParam = softness;
                 if (fxaa) {
                     TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                     post.bindWrite(true);
-                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, filterParam, 0.0F);
+                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                     main.bindWrite(true);
                     ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                 } else {
                     main.bindWrite(true);
-                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, filterParam, 0.0F);
+                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                 }
             }
         } finally {
@@ -2162,8 +1754,7 @@ public final class RenderPipeline {
     private static ShaderInstance filterFor(ShaderLibrary library, UpscalerType type) {
         return switch (type) {
             case NEAREST -> library.nearest;
-            case SOFT -> library.soft;
-            case BILINEAR, FSR1, MSR, MSR2 -> library.bilinear;
+            case BILINEAR, FSR1, MSR2 -> library.bilinear;
         };
     }
 
@@ -2187,37 +1778,8 @@ public final class RenderPipeline {
         return fxaaTarget;
     }
 
-    private static void ensureHistoryTargets(int width, int height) {
-        if (historyA != null && historyB != null
-                && historyA.width == width && historyA.height == height
-                && historyB.width == width && historyB.height == height) {
-            return;
-        }
-        destroyHistoryTargets();
-        historyA = new HalfFloatTarget(width, height);
-        historyB = new HalfFloatTarget(width, height);
-        historyFront = historyA;
-        historyBack = historyB;
-        historyValid = false;
-        jitterIndex = 0;
-        ModernOPT.LOG.info("[ModernOPT] allocated MSR history targets at {}x{}", width, height);
-    }
-
-    private static void destroyHistoryTargets() {
-        if (historyA != null) {
-            historyA.destroyBuffers();
-            historyA = null;
-        }
-        if (historyB != null) {
-            historyB.destroyBuffers();
-            historyB = null;
-        }
-        historyFront = null;
-        historyBack = null;
-    }
-
+    /** Resets the MSR2 jitter/pose state so the next frame starts a fresh sequence. */
     private static void resetHistory() {
-        historyValid = false;
         poseCaptured = false;
         // Audit-only phase offset: lets a benchmark average several R2 phases instead of
         // letting one screenshot's phase dominate the SSIM.
@@ -2271,9 +1833,7 @@ public final class RenderPipeline {
         if (main == null) {
             return false;
         }
-        int effectiveScale = effectiveRenderScale();
-        logMovingResolution(effectiveScale);
-        int[] size = RenderScaleMath.targetSize(windowWidth, windowHeight, effectiveScale,
+        int[] size = RenderScaleMath.targetSize(windowWidth, windowHeight, cachedRenderScale,
                 cachedSsaa, RenderSystem.maxSupportedTextureSize());
         if (size[0] >= windowWidth || size[1] >= windowHeight) {
             restoreWindowSizedMainTarget(minecraft);
@@ -2281,9 +1841,12 @@ public final class RenderPipeline {
         }
         boolean resized = main.width != size[0] || main.height != size[1];
         if (resized) {
-            main.resize(size[0], size[1], Minecraft.ON_OSX);
+            // Release the large MSR2 history targets before growing the main target. Otherwise
+            // the driver allocates the new attachments next to the old history and can place
+            // them in a slower heap; BILINEAR-75 after MSR2-50 stayed ~35% slower until restart.
             resetHistory();
             resetMsr2History();
+            main.resize(size[0], size[1], Minecraft.ON_OSX);
             ModernOPT.LOG.info("[ModernOPT] whole-window scaling: main target {}x{} -> {}x{}",
                     windowWidth, windowHeight, size[0], size[1]);
         }
@@ -2325,11 +1888,12 @@ public final class RenderPipeline {
             loggedWholeWindowMsr2 = false;
         }
         msr2ThisFrame = wholeWindowTemporalSplit;
-        msrThisFrame = false;
         msr2ActiveThisFrame = false;
         wholeWindowUiReady = false;
         if (wholeWindowTemporalSplit) {
-            ensureMSR2HistoryTargets(windowWidth, windowHeight);
+            if (computeAvailable && msrComputeProgram != null) {
+                ensureMSR2HistoryTargets(windowWidth, windowHeight);
+            }
             motionFrameIndex++;
             if (ModernOptSettings.msr2MotionVectors() && motionVectors != null) {
                 motionVectors.beginFrame(motionFrameIndex, main.width, main.height);
@@ -2342,8 +1906,12 @@ public final class RenderPipeline {
         // GUI screen is open, vanilla does not rebind it before drawing the world behind the menu,
         // leaving a window-sized viewport on a small framebuffer and cropping the world to a corner.
         main.bindWrite(true);
-        // Iris cancels vanilla's hand pass; draw it ourselves like in the scaled mode.
-        deferredHandThisFrame = true;
+        // Iris cancels vanilla's hand pass; draw it ourselves like in the scaled mode. Without
+        // a pack the hand is already part of the whole-window image, so deferring it as well
+        // would submit the hand twice.
+        deferredHandThisFrame = irisThisFrame;
+        GpuProfiler.beginCpuWorld();
+        GpuProfiler.begin(GpuProfiler.WORLD);
         return true;
     }
 
@@ -2392,7 +1960,6 @@ public final class RenderPipeline {
         if (!smallMain) {
             wholeWindowActive = false;
             wholeWindowWorldTarget = null;
-            msrThisFrame = false;
             msr2ThisFrame = false;
             poseCaptured = false;
             msr2ActiveThisFrame = false;
@@ -2400,25 +1967,28 @@ public final class RenderPipeline {
         }
         realWindowWidth = windowWidth;
         realWindowHeight = windowHeight;
+        GpuProfiler.begin(GpuProfiler.UPSCALE);
+        GpuProfiler.beginCpuUpscale();
 
         boolean presented = false;
         TextureTarget output = ensureWholeWindowOutput(windowWidth, windowHeight);
         if (output != null && ensureShaders(minecraft) && shaders != null && shaders.isValid()) {
             boolean reconstructed = false;
             try {
-                boolean temporal = msrThisFrame && poseCaptured && !msrUnsupported;
-                if (temporal) {
-                    reconstructMsr(output, main);
-                } else if (msr2ThisFrame) {
+                if (msr2ThisFrame) {
                     reconstructMsr2(output, main);
                 } else {
                     reconstructSpatial(output, main);
                 }
                 reconstructed = true;
             } catch (Throwable throwable) {
-                ModernOPT.LOG.error("[ModernOPT] whole-window MSR reconstruction failed, "
+                ModernOPT.LOG.error("[ModernOPT] whole-window reconstruction failed, "
                         + "falling back to spatial", throwable);
                 shaderFailure = true;
+                // Mirror the normal-path recovery: detach the compute program, image units and
+                // history FBO before the spatial pass writes into the output target.
+                releaseMsrState(output);
+                resetMsr2History();
                 try {
                     reconstructSpatial(output, main);
                     reconstructed = true;
@@ -2450,7 +2020,8 @@ public final class RenderPipeline {
                 main.blitToScreen(windowWidth, windowHeight, true);
             }
         }
-        msrThisFrame = false;
+        GpuProfiler.endCpuUpscale();
+        GpuProfiler.end(GpuProfiler.UPSCALE);
         msr2ThisFrame = false;
         poseCaptured = false;
         msr2ActiveThisFrame = false;
@@ -2737,11 +2308,11 @@ public final class RenderPipeline {
         msrComputeFailed = false;
         try {
             msrComputeProgram = Msr2TemporalCompute.load(resources);
-            ModernOPT.LOG.info("[ModernOPT] MSR: GL 4.3 compute temporal shader compiled");
+            ModernOPT.LOG.info("[ModernOPT] MSR2: GL 4.3 compute temporal shader compiled");
         } catch (Throwable throwable) {
             msrComputeProgram = null;
             msrComputeFailed = true;
-            ModernOPT.LOG.warn("[ModernOPT] MSR: compute temporal unavailable, using the fragment fallback",
+            ModernOPT.LOG.warn("[ModernOPT] MSR2: compute temporal unavailable, using the spatial fallback",
                     throwable);
             return;
         }
@@ -2797,6 +2368,7 @@ public final class RenderPipeline {
         int drawFbo = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
         int[] vp = new int[4];
         GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, vp);
+        int samples = GL11C.glGetInteger(GL13C.GL_SAMPLES);
         Minecraft minecraft = Minecraft.getInstance();
         String main = "?";
         String window = "?";
@@ -2812,8 +2384,11 @@ public final class RenderPipeline {
                 + " main=" + main
                 + " active=" + (active == null ? "null" : active.width + "x" + active.height)
                 + " fast=" + fastWorldActive
+                + " whole=" + wholeWindowActive
+                + " windowScaled=" + windowScaled
                 + " swapped=" + worldTargetSwapped
                 + " drawFbo=" + drawFbo
+                + " samples=" + samples
                 + " viewport=" + vp[0] + "," + vp[1] + " " + vp[2] + "x" + vp[3]
                 + " worldActive=" + worldActive;
     }
@@ -3029,9 +2604,7 @@ public final class RenderPipeline {
         frameWorldTarget = null;
         fastWorldActive = false;
         worldActive = false;
-        msrThisFrame = false;
         poseCaptured = false;
-        historyValid = false;
         if (fastTarget != null) {
             fastTarget.destroyBuffers();
             fastTarget = null;
@@ -3048,7 +2621,15 @@ public final class RenderPipeline {
             fxaaTarget.destroyBuffers();
             fxaaTarget = null;
         }
-        destroyHistoryTargets();
+        if (wholeWindowOutput != null) {
+            wholeWindowOutput.destroyBuffers();
+            wholeWindowOutput = null;
+        }
+        if (hudTarget != null) {
+            hudTarget.destroyBuffers();
+            hudTarget = null;
+        }
+        wholeWindowUiReady = false;
         if (shaders != null) {
             try {
                 shaders.close();
@@ -3062,10 +2643,6 @@ public final class RenderPipeline {
         lastLevel = null;
         lastUpscaler = null;
         lastUpscalerPercent = -1;
-        msrUnsupported = false;
-        msrFailureCount = 0;
-        msrDepthValidThisFrame = true;
-        irisDepthMisses = 0;
         irisThisFrame = false;
         lastIris = false;
         lastUpscalerSsaa = false;
@@ -3146,10 +2723,15 @@ public final class RenderPipeline {
     private static void reconstructMsr2(RenderTarget main, RenderTarget source) {
         ShaderLibrary library = shaders;
         if (library == null || !library.hasMsr()) {
-            throw new IllegalStateException("MSR shaders not available");
+            throw new IllegalStateException("MSR2 shaders not available");
+        }
+        if (!computeAvailable || msrComputeProgram == null) {
+            // GPUs without GL 4.3 (or a failed compute compile) use the spatial MSR2 shader.
+            reconstructSpatial(main, source);
+            return;
         }
         if (msr2History == null) {
-            throw new IllegalStateException("MSR history targets not allocated");
+            throw new IllegalStateException("MSR2 history targets not allocated");
         }
         int outWidth = main.width;
         int outHeight = main.height;
@@ -3164,11 +2746,11 @@ public final class RenderPipeline {
         int sourceTexture = source.getColorTextureId();
         int depthTexture = source.getDepthTextureId();
 
-        // MSR never runs reconstructMsr(), which is where the shared inverse projection is
-        // normally built. Compute it here, otherwise reprojection silently uses a stale
+        // MSR2 never runs the spatial-only reconstruction path, which is where the shared
+        // inverse projection is normally built. Compute it here, otherwise reprojection uses a stale
         // matrix (identity on the first frame) and the history is sampled at wrong UVs.
         // On the very first world frame the projection may not have been captured yet; that
-        // must not kill the whole MSR pass (it used to throw and fall back to FSR 1 forever).
+        // must not kill the whole MSR2 pass (it used to throw and fall back to FSR 1 forever).
         currentProjection.invert(inverseProjection);
         if (!inverseProjection.isFinite()) {
             inverseProjection.identity();
@@ -3335,7 +2917,7 @@ public final class RenderPipeline {
             boolean useLanczos, int motionTexture) {
         Msr2TemporalCompute compute = msrComputeProgram;
         if (compute == null) {
-            throw new IllegalStateException("MSR compute program is not loaded");
+            throw new IllegalStateException("MSR2 compute program is not loaded");
         }
 
         int historyColorRead = msr2History.getReadColorTexture();
@@ -3344,8 +2926,13 @@ public final class RenderPipeline {
         int historyDepthWrite = msr2History.getWriteDepthTexture();
 
         int previousActive = GlStateManager._getActiveTexture();
-        GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + 8);
-        int previousTableTexture = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
+        // The compute pass uses explicit units 4-9. Save every binding so the next upscaler and
+        // the shader pack see exactly the state they left behind, not six cleared units.
+        int[] previousTextures = new int[6];
+        for (int i = 0; i < previousTextures.length; i++) {
+            GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + 4 + i);
+            previousTextures[i] = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
+        }
         GlStateManager._activeTexture(previousActive);
         try {
             // Explicit texture units: the compute program's sampler uniforms are set to these
@@ -3410,14 +2997,20 @@ public final class RenderPipeline {
             Msr2TemporalCompute.unbindImage(1, GL30C.GL_R16UI);
             compute.unbind();
         } finally {
-            GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + 8);
-            GlStateManager._bindTexture(previousTableTexture);
+            // Restore units 4-9. Leaving the large MSR2 history/current/motion textures there
+            // poisons the texture cache for the next upscaler (switching from MSR2 to
+            // Bilinear/Nearest made the whole-window frame about 35% slower until the textures
+            // were rebound).
+            for (int i = 0; i < previousTextures.length; i++) {
+                GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + 4 + i);
+                GlStateManager._bindTexture(previousTextures[i]);
+            }
             GlStateManager._activeTexture(previousActive);
         }
     }
 
     /**
-     * Emergency cleanup when the MSR pass throws: detach compute state, unbind the history
+     * Emergency cleanup when the MSR2 pass throws: detach compute state, unbind the history
      * framebuffer and put the real main target back before the FSR 1 fallback runs.
      */
     private static void releaseMsrState(RenderTarget main) {

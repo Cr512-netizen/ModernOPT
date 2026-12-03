@@ -15,9 +15,7 @@ public final class ModernOptConfig {
 
     public static final ModConfigSpec.BooleanValue ENABLED;
     public static final ModConfigSpec.IntValue RENDER_SCALE_PERCENT;
-    public static final ModConfigSpec.BooleanValue DYNAMIC_MOVING_RESOLUTION;
     public static final ModConfigSpec.EnumValue<UpscalerType> UPSCALER;
-    public static final ModConfigSpec.IntValue SOFTNESS;
     public static final ModConfigSpec.IntValue FSR_EASU_SHARPNESS;
     public static final ModConfigSpec.IntValue FSR_RCAS_SHARPNESS;
     public static final ModConfigSpec.EnumValue<MsaaLevel> MSAA;
@@ -56,10 +54,6 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.IntValue MSR2_SHARPNESS;
     public static final ModConfigSpec.DoubleValue MSR2_DEPTH_THRESHOLD;
     public static final ModConfigSpec.DoubleValue MSR2_HISTORY_WEIGHT;
-    public static final ModConfigSpec.BooleanValue MSR2_DYNAMIC_RES;
-    public static final ModConfigSpec.IntValue MSR2_TEMPORAL_MIN_FPS;
-    public static final ModConfigSpec.IntValue MSR2_SCALE_STEP;
-    public static final ModConfigSpec.IntValue MSR2_MIN_SCALE;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -74,18 +68,11 @@ public final class ModernOptConfig {
         b.comment("Internal world render resolution.").push("renderScale");
         RENDER_SCALE_PERCENT = b.comment("Internal world resolution as a percentage of the window (25-100).")
                 .defineInRange("percent", 75, 25, 100);
-        DYNAMIC_MOVING_RESOLUTION = b.comment(
-                        "Lower the internal resolution by 15% while the camera moves or looks around.",
-                        "The configured resolution is multiplied by 0.85 and rounded to the nearest percent",
-                        "(70% -> 60%). It is restored after the camera has been still for a short moment.")
-                .define("dynamicMovingResolution", false);
         UPSCALER = b.comment("Reconstruction filter used to scale back up.")
                 .defineEnum("upscaler", UpscalerType.FSR1);
-        SOFTNESS = b.comment("SoftScale blur strength, 0 = neutral, 100 = very soft.")
-                .defineInRange("softness", 35, 0, 100);
-        FSR_EASU_SHARPNESS = b.comment("FSR 1 / MSR EASU sharpening, 0 = off, 100 = strong.")
+        FSR_EASU_SHARPNESS = b.comment("FSR 1 EASU sharpening, 0 = off, 100 = strong.")
                 .defineInRange("fsrEasuSharpness", 0, 0, 100);
-        FSR_RCAS_SHARPNESS = b.comment("FSR 1 / MSR RCAS sharpening, 0 = off, 100 = strong.")
+        FSR_RCAS_SHARPNESS = b.comment("FSR 1 RCAS sharpening, 0 = off, 100 = strong.")
                 .defineInRange("fsrRcasSharpness", 25, 0, 100);
         HUD_SCALE_PERCENT = b.comment(
                         "Resolution the HUD and other GUI elements are rendered at in world-only mode,",
@@ -206,12 +193,12 @@ public final class ModernOptConfig {
         MSR2_ENABLED = b.comment("Legacy switch. MSR2 is selected through renderScale.upscaler; this value no longer overrides another upscaler.")
                 .define("enabled", false);
         MSR2_LANCZOS = b.comment(
-                        "Use Lanczos-2 instead of EASU for FSR 1 and MSR, and inside MSR2's temporal",
-                        "reconstruction. Bilinear, Nearest and Soft keep their own kernel.",
+                        "Use Lanczos-2 instead of EASU for FSR 1 and inside MSR2's temporal",
+                        "reconstruction. Bilinear and Nearest keep their own kernel.",
                         "Sharper than EASU on grass, foliage and block edges, but can ring on high-contrast edges.")
                 .define("lanczos", true);
         MSR2_LANCZOS3 = b.comment(
-                        "Use the wider Lanczos-3 kernel instead of Lanczos-2 for FSR 1, MSR and MSR2.",
+                        "Use the wider Lanczos-3 kernel instead of Lanczos-2 for FSR 1 and MSR2.",
                         "More detail and sharper texture response, at the cost of 36 taps instead of 16 and more ringing.",
                         "Only used when msr2.lanczos is on.")
                 .define("lanczos3", false);
@@ -242,18 +229,6 @@ public final class ModernOptConfig {
         MSR2_HISTORY_WEIGHT = b.comment("Base history blend weight for temporal accumulation (0.0-1.0).",
                         "Lower values keep more current-frame detail; higher values are steadier.")
                 .defineInRange("historyWeight", 0.70, 0.5, 0.95);
-        b.pop();
-
-        b.comment("Dynamic Resolution Scaling (DRS) - auto-adjusts render scale based on FPS.").push("dynamicResolution");
-        MSR2_DYNAMIC_RES = b.comment("Enable dynamic resolution scaling for MSR2. Automatically lowers render scale when FPS drops.")
-                .define("enabled", true);
-        // Historical key name; this is the DRS target, not a temporal-pass cutoff.
-        MSR2_TEMPORAL_MIN_FPS = b.comment("Target FPS for dynamic resolution scaling. Below this, DRS lowers the render scale.")
-                .defineInRange("temporalMinFps", 40, 20, 60);
-        MSR2_SCALE_STEP = b.comment("Step size for auto-scaling (percentage points per adjustment).")
-                .defineInRange("scaleStep", 5, 1, 20);
-        MSR2_MIN_SCALE = b.comment("Minimum render scale percentage (floor for dynamic scaling).")
-                .defineInRange("minScale", 50, 25, 75);
         b.pop();
 
         SPEC = b.build();

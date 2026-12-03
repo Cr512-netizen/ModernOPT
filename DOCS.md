@@ -16,11 +16,10 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | Option | Values | What it does |
 | --- | --- | --- |
 | Render scale | 25 - 100 % | Internal world resolution. 75 % means roughly 56 % of the pixels. |
-| Upscaler | `Bilinear`, `Nearest`, `Soft scale`, `FSR 1`, `MSR`, `MSR2` | Filter used to present the internal image. The selection is authoritative: Bilinear, Nearest and Soft always use their own kernel. `MSR` adds a temporal accumulation pass. `MSR2` is the newest upscaler, built on camera reconstruction plus per-entity motion vectors, with an output-resolution RGBA16F history and a Lanczos-2 base (EASU when the shared toggle is off). |
-| Lanczos reconstruction | On / Off | Replaces EASU with Lanczos-2 for FSR 1 and MSR. MSR2 uses Lanczos-2 when this is on (the default) and EASU when it is off. Bilinear, Nearest and Soft keep their own kernel. `Lanczos-3` switches the wider kernel. |
+| Upscaler | `Bilinear`, `Nearest`, `FSR 1`, `MSR2` | Filter used to present the internal image. Bilinear and Nearest always use their own kernel. `MSR2` is the temporal upscaler, built on camera reconstruction plus per-entity motion vectors, with an output-resolution RGBA16F history and a Lanczos-2 base (EASU when the shared toggle is off). |
+| Lanczos reconstruction | On / Off | Replaces EASU with Lanczos-2 for FSR 1. MSR2 uses Lanczos-2 when this is on (the default) and EASU when it is off. Bilinear and Nearest keep their own kernel. `Lanczos-3` switches the wider kernel. |
 | Entity motion vectors | On / Off | Per-entity screen-space vectors for MSR2. Moving mobs are reprojected with their own motion instead of relying only on the reactive mask. Disable for an A/B against camera-only reprojection. |
-| SoftScale softness | 0 - 100 % | Blur radius of the 9-tap tent filter (`Soft scale`). |
-| FSR sharpness | 0 - 100 % | RCAS strength applied after the FSR 1 EASU or MSR temporal upscale. |
+| FSR sharpness | 0 - 100 % | RCAS strength applied after the FSR 1 EASU upscale. |
 | MSAA | Off, 2x, 4x, 8x, 16x | Multisampling for the world pass (hardware, resolved before the upscale). |
 | SSAA | On / Off | Renders the world at 2x resolution and downsamples with a 2x2 box filter. |
 | FXAA | On / Off | Post-process edge smoothing on the final native-resolution image. |
@@ -37,24 +36,6 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 
 Anti-aliasing order is always *world -> SSAA downsample -> reconstruction filter -> FXAA*, so the
 options compose instead of fighting each other.
-
-### MSR
-
-`MSR` is a temporal upscaler in the same shape as AMD's FSR 2: the world is rendered with a
-sub-pixel R2 jitter, EASU brings the current frame to output resolution, a temporal pass
-reprojects the previous frame with the camera matrices and accumulates it in an RGBA16F history
-buffer, and RCAS sharpens the result (FXAA can follow). A depth test rejects disoccluded pixels,
-and a 3x3 YCoCg neighbourhood clamp plus a reactive mask suppress ghosting.
-
-It is not a byte-for-byte port of AMD's FSR 2 shaders. Motion vectors are reconstructed from the
-camera only, so moving entities, particles and the hand rely on the clamp/reactive rejection
-instead of per-object velocities; fast objects can leave a short trail. The first frame after a
-world load (FOV still 0, degenerate projection) is skipped and the history is reset.
-
-MSR runs at 100 % too, where it acts as temporal anti-aliasing. SSAA has priority: enabling
-SSAA turns MSR off. With a shader pack active, ModernOPT disables its own projection
-jitter and lets the pack's temporal filter drive sub-pixel jitter; MSR still reprojects the
-pack's output and upscales it. MSAA is also forced off in MSR mode and that is logged once.
 
 ### MSR2
 
@@ -98,13 +79,13 @@ Key properties:
 - The temporal pass runs as a compute shader on GL 4.3+ and dispatches one thread per output
   pixel; the final pass is RCAS, or a plain copy when sharpening is off.
 - The temporal path runs when the upscale factor is above 1.11x (below about 90 % scale). At
-  90-99 % MSR2 uses the spatial MSR shader (edge-aware + CAS); at 100 % with no SSAA the
+  90-99 % MSR2 uses its spatial shader (edge-aware + CAS); at 100 % with no SSAA the
   offscreen pipeline is bypassed and the frame is native. Neither path accumulates history.
 - Path selection in one line: 100 % + no SSAA = native passthrough; 90-99 % = spatial MSR2;
   below 90 % = temporal if GL 4.3 compute is available, otherwise the spatial fallback. SSAA
   takes priority. With whole-window + a shader pack the world keeps the temporal path and the HUD
   is a separate layer; without a shader pack whole-window uses the spatial path.
-- FXAA is not applied on the MSR2 path; RCAS is the only post filter. Use FSR 1 or MSR if FXAA is
+- FXAA is not applied on the MSR2 path; RCAS is the only post filter. Use FSR 1 if FXAA is
   required.
 - Without a shader pack MSR2 applies an R2 sub-pixel jitter and samples the history on the
   unjittered output grid, so accumulated samples do not drift by the difference between jitter
@@ -155,9 +136,8 @@ Key properties:
   temporal accumulation on that path.
 - Shader-pack integration: shadow viewports are preserved. If the pack does not expose its depth texture,
   MSR2 uses the scaled target's depth for reprojection instead of disabling temporal history.
-- Falls back to FSR 1 / MSR automatically if the shaders fail to compile or the GPU errors.
-- Dynamic resolution scaling (DRS) is available: render scale is lowered when FPS drops below
-  the configured threshold and raised again when stable.
+- Falls back to spatial reconstruction (the MSR2 spatial shader, or the FSR 1 kernel when that
+  shader also fails) if the MSR2 temporal shaders fail to compile or the GPU errors.
 
 ### Temporal 42 % preset
 
@@ -173,7 +153,7 @@ and `upscaler` values, so it is easy to A/B in your own scene.
 `renderScale.fp16ColorTarget` (default off) allocates the pre-upscale colour attachment as
 `RGBA16F` instead of `RGBA8`. Shader packs produce HDR values and tonemap at the end of their own
 chain, so with an 8-bit buffer the image is quantised *before* the upscaler sees it - visible as
-banding in sky gradients and dark scenes, and as slightly harsher sharpening in the FSR/MSR upscalers.
+banding in sky gradients and dark scenes, and as slightly harsher sharpening in the FSR upscaler.
 
 The target doubles the bandwidth of the pre-upscale colour buffer. The buffer is the small, scaled
 one, so the cost is usually small, but it is scene- and GPU-dependent; measure it with the harness
@@ -183,7 +163,7 @@ the pack rendered.
 ### Frame generation
 
 Frame generation is available as an opt-in feature. It uses the same output-resolution world image
-and scene depth that MSR2 already produces, so it works with FSR 1, MSR and MSR2; the MSR2 path is
+and scene depth that MSR2 already produces, so it works with FSR 1 and MSR2; the MSR2 path is
 the best one because its per-entity motion vectors shift moving objects on interpolated frames.
 
 **What happens:** every game frame still renders the world normally, so chunk uploads, shadows and
@@ -209,7 +189,7 @@ without forcing a native-resolution target. With whole-window off, generated fra
 world-only target and the HUD/hand stay native; that path is more expensive below 100 % scale.
 It works at 100 % scale too: ModernOPT keeps an off-screen world target when generation is enabled.
 MSR2 with an Iris pack keeps the world-only path because its HUD is rendered into a separate
-temporal UI layer; FSR 1, MSR, Bilinear, Nearest and Soft use the faster whole-window path.
+temporal UI layer; FSR 1, MSR2, Bilinear and Nearest use the faster whole-window path.
 
 Limitations are deliberate and documented:
 
@@ -305,15 +285,14 @@ Key points:
   but it means very low scales soften those effects too.
 * The upscalers are presentation filters. They cannot recover detail that was never rendered,
   which is why FSR 1 looks best at 67-85 % scale.
-* MSR uses camera-reconstructed motion vectors only. MSR2 adds per-entity screen-space boxes for
-  moving mobs and players; particles, translucent entities and per-vertex deformation still have no
+* MSR2 uses camera reconstruction for the static world and per-entity screen-space boxes for moving
+  mobs and players; particles, translucent entities and per-vertex deformation still have no
   per-pixel vectors, so their edges can soften. The boxes are depth-gated but approximate; small
-  items, arrows and XP orbs are deliberately left to the reactive mask. Frame generation is not
-  implemented.
-  Under a shader pack, depth is read from the pack's gbuffer when the pack exposes it. MSR falls
-  back to rotation-only reprojection for that frame and logs a warning once; MSR2 uses the scaled
-  target's depth instead.
-* Under a heavy shader pack, MSR and MSR2 cannot make the pack's fixed full-resolution passes
+  items, arrows and XP orbs are deliberately left to the reactive mask. Frame generation is
+  implemented separately and is documented above.
+  Under a shader pack, depth is read from the pack's gbuffer when the pack exposes it. If the pack
+  does not expose it, MSR2 falls back to the scaled target's depth instead.
+* Under a heavy shader pack, MSR2 cannot make the pack's fixed full-resolution passes
   cheaper. The pack's shadow map, composite and post chain keep the GPU busy even at 25 %
   render scale; the upscaler only scales the gbuffer/world pass. Reaching a much higher frame rate
   can therefore require lowering the pack's shadow or post settings, not just the render scale.
@@ -323,12 +302,14 @@ Key points:
 ## Testing
 
 The methodology and the state suffixes are in [TESTING.md](TESTING.md). `runClient` is a normal dev
-client; `runBench` is the explicit benchmark entry point. The numbers below are from the 0.8.3
-renderer, which is unchanged in the 0.8.4/0.8.5 cleanup builds apart from screenshot and viewport
-state fixes; they were measured on one machine and one scene: RTX 5060 Ti 16 GB / Ryzen 7 7800X3D, 1920x1080, a standard
+client; `runBench` is the explicit benchmark entry point. The numbers below are historical: they
+come from the 0.8.3 renderer and were measured with the old always-on stage timers. Since 0.9.9 a
+default throughput run disables all stage instrumentation, so these absolute FPS values must not be
+compared with a fresh 0.9.9 run; the quality columns remain useful as a reference. They were measured
+on one machine and one scene: RTX 5060 Ti 16 GB / Ryzen 7 7800X3D, 1920x1080, a standard
 shader pack, render distance 16, frozen time and weather, static camera, 2048 shadow map. Each
-scale runs in its own process so a target resize cannot leak into the next sample. FPS uses a
-60-tick warmup and 80-tick sample. Quality uses the same run with world animation frozen, so
+scale runs in its own process so a target resize cannot leak into the next sample. FPS used a
+60-tick warmup and 80-tick sample (the 0.9.9 defaults are 100 and 160). Quality uses the same run with world animation frozen, so
 cloud and foliage phase do not dominate SSIM; the native reference is the same-run 100 %
 screenshot. The core and jitter rows use shadow interval 2; the shadow is held on alternate
 frames but stays stable.
@@ -418,9 +399,12 @@ checks can force extra draws.
 
 ### Frame cost
 
-`-PbenchProfile` adds about 1 ms of query/readback, so use it for the split, not for throughput.
-On this 1080p scene the frame is GPU-bound: the world pass, the shadow map and the pack's
-full-resolution composite dominate; the upscaler itself is a small part. Lowering the render scale
+`-PbenchProfile` enables GPU timer queries and per-stage CPU timers; both add measurable overhead,
+so use that run for the composition, not for throughput. It prints
+`[BENCH][PROFILE] frame <ms> | CPU world + upscale + hud + present + other` and the GPU tree with
+`renderGpu` separated from `presentGpu`. `displayedFps`/`presentedFps` is a generated-present count,
+not a monitor scanout measurement. On this 1080p scene the frame is GPU-bound: the world pass, the
+shadow map and the pack's full-resolution composite dominate; the upscaler itself is a small part. Lowering the render scale
 cuts the pixel-bound terrain cost but leaves the shadow map and the pack's fixed costs in place,
 which is why 50 % does not reach twice the native frame rate.
 
@@ -447,10 +431,6 @@ histories, so an upscaler or Lanczos change applies without F3+T. A shadow-map r
 also reloads the shader pack once. Every effective upscaler change is logged as
 `[ModernOPT] upscaler old -> new`; if that line does not appear when switching in a menu, the menu
 did not apply the option and `F9` can be used to verify the renderer directly.
-
-`renderScale.dynamicMovingResolution` lowers the configured internal resolution by 15% while the
-camera is moving or looking around (for example 70% -> 60%) and restores it after a short
-stillness period. The percent is rounded to a whole number.
 
 ### Whole-window presentation
 
@@ -576,7 +556,7 @@ uploads the jar as an artifact.
   [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) reference
   implementation (MIT). The reference fetches 2x2 quads with `gather4`; this port fetches each tap
   individually, which is equivalent on any GL 3.2+ driver.
-* The MSR temporal upscaler is an original implementation inspired by AMD's
+* The MSR2 temporal upscaler is an original implementation inspired by AMD's
   [FidelityFX Super Resolution 2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2) design
   (jitter, reprojection, history clamping, RCAS). It shares no code with the FSR 2 reference.
 * FXAA follows Timothy Lottes' original luma-based algorithm.

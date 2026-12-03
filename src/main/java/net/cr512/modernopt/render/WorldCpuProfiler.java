@@ -12,7 +12,11 @@ import net.cr512.modernopt.ModernOPT;
  */
 public final class WorldCpuProfiler {
 
-    private static final boolean ENABLED = Boolean.getBoolean("modernopt.bench");
+    /**
+     * Stage timers instrument every terrain layer, entity and block entity. They are opt-in so a
+     * throughput run measures the renderer rather than millions of {@code System.nanoTime} calls.
+     */
+    private static final boolean ENABLED = GpuProfiler.isProfileMode();
     private static long terrainStart;
     private static double terrainMs;
     private static int terrainSamples;
@@ -31,6 +35,10 @@ public final class WorldCpuProfiler {
     private static long lastLog = System.nanoTime();
 
     private WorldCpuProfiler() {
+    }
+
+    public static boolean isEnabled() {
+        return ENABLED;
     }
 
     public static void beginTerrain() {

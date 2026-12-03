@@ -15,8 +15,6 @@ public final class ModernOptSettings {
     private static volatile boolean overlay;
     private static volatile boolean logFps = false;
     private static volatile int renderScalePercent = 75;
-    private static volatile boolean dynamicMovingResolution;
-    private static volatile int softness = 35;
     private static volatile int fsrEasuSharpness = 0;
     private static volatile int fsrRcasSharpness = 25;
     private static volatile UpscalerType upscaler = UpscalerType.FSR1;
@@ -51,12 +49,6 @@ public final class ModernOptSettings {
     private static volatile double msr2DepthThreshold = 0.02;
     private static volatile double msr2HistoryWeight = 0.70;
 
-    // DRS settings
-    private static volatile boolean msr2DynamicRes = true;
-    private static volatile int msr2TemporalMinFps = 40;
-    private static volatile int msr2ScaleStep = 5;
-    private static volatile int msr2MinScale = 50;
-
     private ModernOptSettings() {
     }
 
@@ -68,9 +60,7 @@ public final class ModernOptSettings {
         overlay = ModernOptConfig.SHOW_OVERLAY.get();
         logFps = ModernOptConfig.LOG_FPS.get();
         renderScalePercent = ModernOptConfig.RENDER_SCALE_PERCENT.get();
-        dynamicMovingResolution = ModernOptConfig.DYNAMIC_MOVING_RESOLUTION.get();
         upscaler = ModernOptConfig.UPSCALER.get();
-        softness = ModernOptConfig.SOFTNESS.get();
         fsrEasuSharpness = ModernOptConfig.FSR_EASU_SHARPNESS.get();
         fsrRcasSharpness = ModernOptConfig.FSR_RCAS_SHARPNESS.get();
         msaa = ModernOptConfig.MSAA.get();
@@ -103,12 +93,6 @@ public final class ModernOptSettings {
         msr2Sharpness = ModernOptConfig.MSR2_SHARPNESS.get();
         msr2DepthThreshold = ModernOptConfig.MSR2_DEPTH_THRESHOLD.get();
         msr2HistoryWeight = ModernOptConfig.MSR2_HISTORY_WEIGHT.get();
-
-        // DRS
-        msr2DynamicRes = ModernOptConfig.MSR2_DYNAMIC_RES.get();
-        msr2TemporalMinFps = ModernOptConfig.MSR2_TEMPORAL_MIN_FPS.get();
-        msr2ScaleStep = ModernOptConfig.MSR2_SCALE_STEP.get();
-        msr2MinScale = ModernOptConfig.MSR2_MIN_SCALE.get();
     }
 
     public static boolean enabled() {
@@ -133,15 +117,6 @@ public final class ModernOptSettings {
 
     public static int renderScalePercent() {
         return renderScalePercent;
-    }
-
-    /** Lower the internal resolution while the camera is moving. */
-    public static boolean dynamicMovingResolution() {
-        return dynamicMovingResolution;
-    }
-
-    public static int softness() {
-        return softness;
     }
 
     public static int fsrEasuSharpness() {
@@ -268,22 +243,5 @@ public final class ModernOptSettings {
 
     public static double msr2HistoryWeight() {
         return msr2HistoryWeight;
-    }
-
-    // DRS getters
-    public static boolean msr2DynamicRes() {
-        return msr2DynamicRes;
-    }
-
-    public static int msr2TemporalMinFps() {
-        return msr2TemporalMinFps;
-    }
-
-    public static int msr2ScaleStep() {
-        return msr2ScaleStep;
-    }
-
-    public static int msr2MinScale() {
-        return msr2MinScale;
     }
 }

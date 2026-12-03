@@ -28,7 +28,7 @@ import java.util.Map;
  * invalid. This helper compiles {@code assets/modernopt/shaders/core/msr_temporal.comp}
  * directly, owns its uniform locations, and exposes the small subset of setters the pipeline
  * needs. It is only created when the driver reports GL 4.3; otherwise {@link RenderPipeline}
- * keeps using the fragment temporal fallback.</p>
+ * keeps using the spatial fallback.</p>
  */
 public final class Msr2TemporalCompute {
 
@@ -43,7 +43,7 @@ public final class Msr2TemporalCompute {
         ResourceLocation location = ResourceLocation.fromNamespaceAndPath(
                 ModernOPT.MOD_ID, "shaders/core/msr_temporal.comp");
         Resource resource = resources.getResource(location).orElseThrow(
-                () -> new IOException("missing MSR compute shader " + location));
+                () -> new IOException("missing MSR2 compute shader " + location));
         String source;
         try (InputStream input = resource.open()) {
             source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
@@ -58,7 +58,7 @@ public final class Msr2TemporalCompute {
         if (GL20C.glGetShaderi(shader, GL20C.GL_COMPILE_STATUS) == GL11C.GL_FALSE) {
             String log = GL20C.glGetShaderInfoLog(shader);
             GL20C.glDeleteShader(shader);
-            throw new IOException("MSR temporal compute shader failed to compile:\n" + log);
+            throw new IOException("MSR2 temporal compute shader failed to compile:\n" + log);
         }
 
         int program = GL20C.glCreateProgram();
@@ -68,7 +68,7 @@ public final class Msr2TemporalCompute {
         if (GL20C.glGetProgrami(program, GL20C.GL_LINK_STATUS) == GL11C.GL_FALSE) {
             String log = GL20C.glGetProgramInfoLog(program);
             GL20C.glDeleteProgram(program);
-            throw new IOException("MSR temporal compute program failed to link:\n" + log);
+            throw new IOException("MSR2 temporal compute program failed to link:\n" + log);
         }
         return new Msr2TemporalCompute(program);
     }

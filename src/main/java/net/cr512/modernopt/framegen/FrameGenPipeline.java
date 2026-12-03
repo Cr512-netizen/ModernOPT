@@ -152,7 +152,7 @@ public final class FrameGenPipeline {
 
     /**
      * Captures the unjittered camera pose for this frame. Called from
-     * {@code RenderPipeline#jitterProjection} before the MSR/MSR2 jitter is applied.
+     * {@code RenderPipeline#jitterProjection} before the MSR2 jitter is applied.
      */
     public static void capturePose(Camera camera, Matrix4f projection) {
         if (camera == null || projection == null || !isRequested()
@@ -295,8 +295,14 @@ public final class FrameGenPipeline {
         if (current == null || !current.valid) {
             return false;
         }
-        int windowWidth = minecraft.getWindow().getWidth();
-        int windowHeight = minecraft.getWindow().getHeight();
+        // Whole-window mode redirects Window#getWidth/getHeight to the small internal size.
+        // Presentation must still cover the real framebuffer, so use the captured window size.
+        int windowWidth = RenderPipeline.realWindowWidth();
+        int windowHeight = RenderPipeline.realWindowHeight();
+        if (windowWidth <= 0 || windowHeight <= 0) {
+            windowWidth = minecraft.getWindow().getWidth();
+            windowHeight = minecraft.getWindow().getHeight();
+        }
         if (windowWidth <= 0 || windowHeight <= 0) {
             return false;
         }
@@ -554,7 +560,8 @@ public final class FrameGenPipeline {
                 0, 0, destination != null ? destination.width : source.width,
                 destination != null ? destination.height : source.height,
                 GL11C.GL_COLOR_BUFFER_BIT, GL11C.GL_LINEAR);
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
+        // Resynchronise Minecraft's framebuffer cache after the raw read/draw binds above.
+        com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
     }
 
     private static boolean copyDepth(ShaderLibrary library, RenderTarget main,

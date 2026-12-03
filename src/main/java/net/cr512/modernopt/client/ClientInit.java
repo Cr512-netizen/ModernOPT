@@ -94,6 +94,7 @@ public final class ClientInit {
     public static void onGameShuttingDown(net.neoforged.neoforge.event.GameShuttingDownEvent event) {
         RenderPipeline.shutdown();
         GpuProfiler.shutdown();
+        net.cr512.modernopt.render.RenderStageProfiler.shutdown();
         FpsLogger.shutdown();
     }
 }

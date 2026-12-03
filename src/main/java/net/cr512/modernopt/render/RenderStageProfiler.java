@@ -27,8 +27,7 @@ import java.util.Map;
 @EventBusSubscriber(modid = ModernOPT.MOD_ID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
 public final class RenderStageProfiler {
 
-    private static final boolean ENABLED = Boolean.getBoolean("modernopt.bench")
-            && !Boolean.getBoolean("modernopt.bench.nogpu");
+    private static final boolean ENABLED = GpuProfiler.isEnabled();
     private static final int SLOTS = 3;
     private static final int MAX_MARKS = 16;
 
@@ -89,6 +88,22 @@ public final class RenderStageProfiler {
             }
             previous = stamp;
         }
+    }
+
+    /** Deletes the timestamp query objects while the GL context is still current. */
+    public static void shutdown() {
+        for (int slot = 0; slot < SLOTS; slot++) {
+            for (int i = 0; i < MAX_MARKS; i++) {
+                if (queries[slot][i] != 0) {
+                    GL33C.glDeleteQueries(queries[slot][i]);
+                    queries[slot][i] = 0;
+                }
+                names[slot][i] = null;
+            }
+            marks[slot] = 0;
+        }
+        accumMs.clear();
+        samples.clear();
     }
 
     /** Logs averaged stage intervals roughly every two seconds. */

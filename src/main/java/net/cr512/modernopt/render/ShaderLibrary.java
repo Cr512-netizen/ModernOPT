@@ -32,7 +32,6 @@ public final class ShaderLibrary {
 
     public final ShaderInstance bilinear;
     public final ShaderInstance nearest;
-    public final ShaderInstance soft;
     public final ShaderInstance box;
     public final ShaderInstance fxaa;
     public final ShaderInstance easu;
@@ -40,9 +39,6 @@ public final class ShaderLibrary {
     public final ShaderInstance blit;
     /** Generic Lanczos reconstruction, usable with any spatial upscaler. */
     public final ShaderInstance lanczos;
-    /** {@code null} means this driver/program failed to link; MSR then falls back to FSR 1. */
-    public final ShaderInstance temporal;
-    
     // MSR2 spatial fallback shader (the temporal pass is a raw compute program)
     public final ShaderInstance msrSpatial;
 
@@ -51,35 +47,24 @@ public final class ShaderLibrary {
     /** Copies scene depth into the filterable history target. */
     public final ShaderInstance frameGenDepth;
 
-    private ShaderLibrary(ShaderInstance bilinear, ShaderInstance nearest, ShaderInstance soft,
+    private ShaderLibrary(ShaderInstance bilinear, ShaderInstance nearest,
                           ShaderInstance box, ShaderInstance fxaa, ShaderInstance easu, ShaderInstance rcas,
-                          ShaderInstance blit, ShaderInstance lanczos, ShaderInstance temporal,
+                          ShaderInstance blit, ShaderInstance lanczos,
                           ShaderInstance msrSpatial, ShaderInstance frameGen, ShaderInstance frameGenDepth) {
         this.bilinear = bilinear;
         this.nearest = nearest;
-        this.soft = soft;
         this.box = box;
         this.fxaa = fxaa;
         this.easu = easu;
         this.rcas = rcas;
         this.blit = blit;
         this.lanczos = lanczos;
-        this.temporal = temporal;
         this.msrSpatial = msrSpatial;
         this.frameGen = frameGen;
         this.frameGenDepth = frameGenDepth;
     }
 
     public static ShaderLibrary load(ResourceProvider resources) throws IOException {
-        ShaderInstance temporal = null;
-        try {
-            temporal = create(resources, "temporal");
-        } catch (Throwable throwable) {
-            // Keep every other upscaler working when only the temporal pass is unsupported.
-            ModernOPT.LOG.error("[ModernOPT] MSR temporal shader failed to compile, MSR will use the FSR 1 path",
-                    throwable);
-        }
-        
         // Generic Lanczos reconstruction. A failure must not take the other upscalers down.
         ShaderInstance lanczos = null;
         try {
@@ -124,14 +109,12 @@ public final class ShaderLibrary {
         return new ShaderLibrary(
                 create(resources, "bilinear"),
                 create(resources, "nearest"),
-                create(resources, "soft"),
                 create(resources, "box"),
                 create(resources, "fxaa"),
                 create(resources, "easu"),
                 create(resources, "rcas"),
                 create(resources, "blit"),
                 lanczos,
-                temporal,
                 msrSpatial,
                 frameGen,
                 frameGenDepth);
@@ -145,7 +128,6 @@ public final class ShaderLibrary {
     public void close() {
         this.bilinear.close();
         this.nearest.close();
-        this.soft.close();
         this.box.close();
         this.fxaa.close();
         this.easu.close();
@@ -153,9 +135,6 @@ public final class ShaderLibrary {
         this.blit.close();
         if (this.lanczos != null) {
             this.lanczos.close();
-        }
-        if (this.temporal != null) {
-            this.temporal.close();
         }
         if (this.msrSpatial != null) {
             this.msrSpatial.close();
@@ -166,11 +145,6 @@ public final class ShaderLibrary {
         if (this.frameGenDepth != null) {
             this.frameGenDepth.close();
         }
-    }
-
-    /** True when the temporal accumulation pass is available. */
-    public boolean hasTemporal() {
-        return isProgram(this.temporal);
     }
 
     /** True when MSR2 shaders are available. */
@@ -195,7 +169,6 @@ public final class ShaderLibrary {
     public boolean isValid() {
         return isProgram(this.bilinear)
                 && isProgram(this.nearest)
-                && isProgram(this.soft)
                 && isProgram(this.box)
                 && isProgram(this.fxaa)
                 && isProgram(this.easu)
@@ -216,7 +189,7 @@ public final class ShaderLibrary {
      * @param sourceHeight  height of {@code source}
      * @param outputWidth   destination width (for texel-size maths inside the shader)
      * @param outputHeight  destination height
-     * @param param0        filter specific parameter, e.g. softness or sharpness, {@code 0..1}
+     * @param param0        filter-specific parameter, e.g. sharpness, {@code 0..1}
      * @param param1        reserved, always {@code 0} for now
      */
     public static void draw(ShaderInstance shader, int source, int sourceWidth, int sourceHeight,
@@ -329,70 +302,6 @@ public final class ShaderLibrary {
         shader.clear();
     }
 
-    /**
-     * Runs the temporal accumulation pass.
-     *
-     * <p>Unlike {@link #draw}, this pass has three samplers and a set of camera matrices, and it
-     * writes the linear view depth into alpha, so alpha writes are enabled for the duration of
-     * the draw.</p>
-     */
-    public static void drawTemporal(ShaderInstance shader,
-                                    int colorTexture, int historyTexture, int depthTexture,
-                                    int inputWidth, int inputHeight, int outputWidth, int outputHeight,
-                                    Matrix4f inverseProjection, Matrix4f previousProjection,
-                                    Matrix4f viewRotation, Matrix4f previousViewRotation,
-                                    float cameraDeltaX, float cameraDeltaY, float cameraDeltaZ,
-                                    float jitterX, float jitterY,
-                                    boolean historyValid, boolean depthValid, boolean irisDepth,
-                                    float baseAlpha, float reactiveStrength, float depthTolerance) {
-        RenderSystem.assertOnRenderThread();
-
-        shader.setSampler("ColorSampler", colorTexture);
-        shader.setSampler("HistorySampler", historyTexture);
-        shader.setSampler("DepthSampler", depthTexture);
-
-        setFloat2(shader, "InputSize", inputWidth, inputHeight);
-        setFloat2(shader, "OutputSize", outputWidth, outputHeight);
-        setFloat2(shader, "Jitter", jitterX, jitterY);
-        setFloat3(shader, "CameraDelta", cameraDeltaX, cameraDeltaY, cameraDeltaZ);
-        setMatrix(shader, "ViewRotation", viewRotation);
-        setMatrix(shader, "PrevViewRotation", previousViewRotation);
-        setMatrix(shader, "InvProjection", inverseProjection);
-        setMatrix(shader, "PrevProjection", previousProjection);
-        Uniform params = shader.getUniform("Params");
-        if (params != null) {
-            params.set(baseAlpha, reactiveStrength, depthTolerance, 0.0F);
-        }
-        Uniform valid = shader.getUniform("HistoryValid");
-        if (valid != null) {
-            valid.set(historyValid ? 1.0F : 0.0F);
-        }
-        Uniform depth = shader.getUniform("DepthValid");
-        if (depth != null) {
-            depth.set(depthValid ? 1.0F : 0.0F);
-        }
-        // When using Iris depth (native resolution = output size), DepthScale = 1.0
-        // When using scaled depth (internal resolution), DepthScale = inputWidth / outputWidth
-        float depthScale = irisDepth ? 1.0F : (float) inputWidth / (float) outputWidth;
-        Uniform depthScaleUniform = shader.getUniform("DepthScale");
-        if (depthScaleUniform != null) {
-            depthScaleUniform.set(depthScale);
-        }
-
-        shader.apply();
-        GlStateManager._colorMask(true, true, true, true);
-
-        BufferBuilder buffer = RenderSystem.renderThreadTesselator()
-                .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
-        buffer.addVertex(0.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 1.0F, 0.0F);
-        buffer.addVertex(0.0F, 1.0F, 0.0F);
-        BufferUploader.draw(buffer.buildOrThrow());
-
-        shader.clear();
-        GlStateManager._colorMask(true, true, true, false);
-    }
 
     /**
      * Draws one frame generation pass. The caller owns the destination framebuffer

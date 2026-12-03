@@ -39,12 +39,20 @@ public final class GpuProfiler {
      * Timers are a development aid: they cost GL queries every frame, so they are only created
      * when the benchmark harness is enabled with {@code -Dmodernopt.bench=true}.
      */
-    private static final boolean ENABLED = Boolean.getBoolean("modernopt.bench")
+    /** Profile mode is requested independently of the GPU-timer opt-out. */
+    private static final boolean PROFILE = Boolean.getBoolean("modernopt.bench")
+            && Boolean.getBoolean("modernopt.bench.profile");
+    private static final boolean ENABLED = PROFILE
             && !Boolean.getBoolean("modernopt.bench.nogpu");
 
-    /** Whether the stage timers are active; throughput runs disable them. */
+    /** Whether the GPU stage timers are active; throughput runs disable them. */
     public static boolean isEnabled() {
         return ENABLED;
+    }
+
+    /** Whether CPU/GPU stage instrumentation was requested at all. */
+    public static boolean isProfileMode() {
+        return PROFILE;
     }
 
     private static final int[][] beginQueries = new int[SECTIONS][RING];
@@ -76,6 +84,22 @@ public final class GpuProfiler {
     private static long presentStartNanos;
     private static double presentCpuAccumMs;
     private static int presentCpuSamples;
+    /** CPU wall time spent reconstructing and presenting the world image. */
+    private static long cpuUpscaleStart;
+    private static double cpuUpscaleAccumMs;
+    private static int cpuUpscaleSamples;
+    private static double totalCpuUpscaleMs;
+    private static int totalCpuUpscaleSamples;
+    /** CPU wall time spent submitting and compositing the HUD. */
+    private static long cpuHudStart;
+    private static double cpuHudAccumMs;
+    private static int cpuHudSamples;
+    private static double totalCpuHudMs;
+    private static int totalCpuHudSamples;
+    private static double totalCpuWorldMs;
+    private static int totalCpuWorldSamples;
+    private static double totalPresentCpuMs;
+    private static int totalPresentCpuSamples;
 
     private GpuProfiler() {
     }
@@ -120,10 +144,14 @@ public final class GpuProfiler {
         GL33C.glQueryCounter(endQueries[section][slot], GL33C.GL_TIMESTAMP);
 
         if (pending[section] >= RING - 1) {
-            // Two frames of latency: the counters below are surely resolved, so this never blocks.
+            // Two events of latency. Timestamp counters are normally resolved by then; if the
+            // driver is behind, this read synchronises once instead of returning no data at all.
+            // Profile mode is diagnostic, so a rare stall is preferable to an empty report.
             int poll = (pending[section] - (RING - 1) + RING) % RING;
-            long start = GL33C.glGetQueryObjectui64(beginQueries[section][poll], GL33C.GL_QUERY_RESULT);
-            long stop = GL33C.glGetQueryObjectui64(endQueries[section][poll], GL33C.GL_QUERY_RESULT);
+            long start = GL33C.glGetQueryObjectui64(beginQueries[section][poll],
+                    GL33C.GL_QUERY_RESULT);
+            long stop = GL33C.glGetQueryObjectui64(endQueries[section][poll],
+                    GL33C.GL_QUERY_RESULT);
             if (stop > start) {
                 double elapsed = (stop - start) / 1_000_000.0;
                 accumMs[section] += elapsed;
@@ -137,31 +165,77 @@ public final class GpuProfiler {
 
     /** Bench-only diagnostic: marks the start of the world section on the CPU timeline. */
     public static void beginCpuWorld() {
-        cpuWorldStart = System.nanoTime();
+        if (PROFILE) {
+            cpuWorldStart = System.nanoTime();
+        }
     }
 
     /** Bench-only diagnostic: accumulates the CPU time spent submitting the world section. */
     public static void endCpuWorld() {
-        if (cpuWorldStart != 0) {
-            cpuWorldAccumMs += (System.nanoTime() - cpuWorldStart) / 1_000_000.0;
+        if (PROFILE && cpuWorldStart != 0) {
+            double elapsed = (System.nanoTime() - cpuWorldStart) / 1_000_000.0;
+            cpuWorldAccumMs += elapsed;
             cpuWorldSamples++;
-            cpuWorldStart = 0;
+            totalCpuWorldMs += elapsed;
+            totalCpuWorldSamples++;
+            cpuWorldStart = 0L;
         }
+    }
+
+    /** Marks the start of reconstruction/presentation CPU work. */
+    public static void beginCpuUpscale() {
+        if (PROFILE) {
+            cpuUpscaleStart = System.nanoTime();
+        }
+    }
+
+    public static void endCpuUpscale() {
+        if (!PROFILE || cpuUpscaleStart == 0L) {
+            return;
+        }
+        double elapsed = (System.nanoTime() - cpuUpscaleStart) / 1_000_000.0;
+        cpuUpscaleAccumMs += elapsed;
+        cpuUpscaleSamples++;
+        totalCpuUpscaleMs += elapsed;
+        totalCpuUpscaleSamples++;
+        cpuUpscaleStart = 0L;
+    }
+
+    /** Marks the start of HUD/menu submission CPU work. */
+    public static void beginCpuHud() {
+        if (PROFILE) {
+            cpuHudStart = System.nanoTime();
+        }
+    }
+
+    public static void endCpuHud() {
+        if (!PROFILE || cpuHudStart == 0L) {
+            return;
+        }
+        double elapsed = (System.nanoTime() - cpuHudStart) / 1_000_000.0;
+        cpuHudAccumMs += elapsed;
+        cpuHudSamples++;
+        totalCpuHudMs += elapsed;
+        totalCpuHudSamples++;
+        cpuHudStart = 0L;
     }
 
     /** Wraps {@code Window#updateDisplay}: the swap blocks on vsync and is not a GPU query. */
     public static void beginPresent() {
-        if (ENABLED) {
+        if (PROFILE) {
             presentStartNanos = System.nanoTime();
         }
     }
 
     public static void endPresent() {
-        if (!ENABLED || presentStartNanos == 0L) {
+        if (!PROFILE || presentStartNanos == 0L) {
             return;
         }
-        presentCpuAccumMs += (System.nanoTime() - presentStartNanos) / 1_000_000.0;
+        double elapsed = (System.nanoTime() - presentStartNanos) / 1_000_000.0;
+        presentCpuAccumMs += elapsed;
         presentCpuSamples++;
+        totalPresentCpuMs += elapsed;
+        totalPresentCpuSamples++;
         presentStartNanos = 0L;
     }
 
@@ -207,7 +281,7 @@ public final class GpuProfiler {
                 : accumMs[SHADOW] / samples[WORLD];
 
         StringBuilder tree = new StringBuilder(512);
-        tree.append("[BENCH][GPU] frame ").append(average(FRAME)).append(" ms (")
+        tree.append("[BENCH][GPU] renderGpu ").append(average(FRAME)).append(" ms (")
                 .append(samples[FRAME]).append(")\n");
         tree.append("[BENCH][GPU]   world ").append(average(WORLD)).append(" ms (")
                 .append(samples[WORLD]).append(")\n");
@@ -252,11 +326,20 @@ public final class GpuProfiler {
             }
         }
 
-        ModernOPT.LOG.info("[BENCH][CPU] worldCpu {} ms ({}), presentCpu {} ms ({})",
+        ModernOPT.LOG.info("[BENCH][CPU] worldCpu {} ms ({}), upscaleCpu {} ms ({}), "
+                        + "hudCpu {} ms ({}), presentCpu {} ms ({})",
                 format(cpuWorldSamples == 0 ? 0 : cpuWorldAccumMs / cpuWorldSamples),
-                cpuWorldSamples, averagePresentCpu(), presentCpuSamples);
+                cpuWorldSamples,
+                format(cpuUpscaleSamples == 0 ? 0 : cpuUpscaleAccumMs / cpuUpscaleSamples),
+                cpuUpscaleSamples,
+                format(cpuHudSamples == 0 ? 0 : cpuHudAccumMs / cpuHudSamples),
+                cpuHudSamples, averagePresentCpu(), presentCpuSamples);
         cpuWorldAccumMs = 0;
         cpuWorldSamples = 0;
+        cpuUpscaleAccumMs = 0;
+        cpuUpscaleSamples = 0;
+        cpuHudAccumMs = 0;
+        cpuHudSamples = 0;
         presentCpuAccumMs = 0;
         presentCpuSamples = 0;
         for (int section = 0; section < SECTIONS; section++) {
@@ -285,12 +368,38 @@ public final class GpuProfiler {
         for (int section = 0; section < SECTIONS; section++) {
             accumMs[section] = 0;
             samples[section] = 0;
-            totalMs[section] = 0;
-            totalSamples[section] = 0;
         }
         presentCpuAccumMs = 0;
         presentCpuSamples = 0;
+        cpuWorldAccumMs = 0;
+        cpuWorldSamples = 0;
+        cpuUpscaleAccumMs = 0;
+        cpuUpscaleSamples = 0;
+        cpuHudAccumMs = 0;
+        cpuHudSamples = 0;
+        resetTotals();
         lastLogNanos = System.nanoTime();
+    }
+
+    /**
+     * Starts a fresh state-wide accounting window. Unresolved queries and any stale section depth
+     * are discarded too, so warmup frames cannot leak into the measured sample.
+     */
+    public static void resetTotals() {
+        for (int section = 0; section < SECTIONS; section++) {
+            totalMs[section] = 0;
+            totalSamples[section] = 0;
+            pending[section] = 0;
+            depth[section] = 0;
+        }
+        totalCpuWorldMs = 0.0;
+        totalCpuWorldSamples = 0;
+        totalCpuUpscaleMs = 0.0;
+        totalCpuUpscaleSamples = 0;
+        totalCpuHudMs = 0.0;
+        totalCpuHudSamples = 0;
+        totalPresentCpuMs = 0.0;
+        totalPresentCpuSamples = 0;
     }
 
     /** Deletes the GL query objects on shutdown. */
@@ -311,10 +420,24 @@ public final class GpuProfiler {
         active = false;
     }
 
+    /** State-wide CPU stage averages for the benchmark JSON. */
+    public static java.util.Map<String, Double> snapshotCpuStages() {
+        java.util.Map<String, Double> result = new java.util.LinkedHashMap<>();
+        result.put("worldCpu", averageTotal(totalCpuWorldMs, totalCpuWorldSamples));
+        result.put("upscaleCpu", averageTotal(totalCpuUpscaleMs, totalCpuUpscaleSamples));
+        result.put("hudCpu", averageTotal(totalCpuHudMs, totalCpuHudSamples));
+        result.put("presentCpu", averageTotal(totalPresentCpuMs, totalPresentCpuSamples));
+        return result;
+    }
+
+    private static double averageTotal(double total, int samples) {
+        return samples == 0 ? 0.0 : total / samples;
+    }
+
     /** State-wide GPU stage averages for the benchmark JSON. */
     public static java.util.Map<String, Double> snapshotStages() {
         java.util.Map<String, Double> result = new java.util.LinkedHashMap<>();
-        String[] names = {"frame", "world", "upscale", "shadowDrawn", "composite",
+        String[] names = {"renderGpu", "world", "upscale", "shadowDrawn", "composite",
                 "final", "terrain", "sky", "hud", "presentGpu"};
         int[] order = {FRAME, WORLD, UPSCALE, SHADOW, COMPOSITE, FINAL, TERRAIN, SKY, HUD, PRESENT};
         for (int i = 0; i < order.length; i++) {

@@ -44,7 +44,7 @@ public abstract class GameRendererMixin {
     }
 
     /**
-     * Adds the MSR sub-pixel jitter to the projection matrix handed to the world renderer.
+     * Adds the MSR2 sub-pixel jitter to the projection matrix handed to the world renderer.
      * Only the argument is replaced: the local matrix used later for the hand pass stays
      * untouched, and the hand pass resets the projection in any case.
      */
@@ -61,7 +61,7 @@ public abstract class GameRendererMixin {
     }
 
     /**
-     * MSR must finish before vanilla clears the depth buffer for the hand pass. At this point
+     * MSR2 must finish before vanilla clears the depth buffer for the hand pass. At this point
      * the world (including the NeoForge AFTER_LEVEL stage) is complete and the depth buffer still
      * belongs to the scaled target. Every other mode keeps finishing before the HUD.
      */
@@ -109,6 +109,7 @@ public abstract class GameRendererMixin {
         // the smaller buffer and is composited over the world at the end of the frame.
         RenderPipeline.beginHudPass(minecraft);
         RenderPipeline.beginHudFrame(minecraft);
+        net.cr512.modernopt.render.GpuProfiler.beginCpuHud();
     }
 
     /**
@@ -167,6 +168,7 @@ public abstract class GameRendererMixin {
         // Everything (HUD, screens, toasts) has been submitted; composite the downscaled GUI
         // over the world in the real main target.
         RenderPipeline.endHudFrame(minecraft);
+        net.cr512.modernopt.render.GpuProfiler.endCpuHud();
         // Whole-window mode is presented at the very end of Minecraft#run (after vanilla's own
         // present blit), so the scaled frame is the last thing written to the window.
     }

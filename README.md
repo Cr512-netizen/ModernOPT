@@ -10,7 +10,7 @@ rendering.
 ## Highlights
 
 - **Render scale 25-100 %** with whole-window presentation by default.
-- **FSR 1, MSR and MSR2** reconstruction; MSR2 uses an output-resolution temporal history,
+- **FSR 1 and MSR2** reconstruction; MSR2 uses an output-resolution temporal history,
   per-entity motion vectors and RCAS.
 - **Lanczos-2 / Lanczos-3** spatial base, selectable separately from the temporal pass.
 - **MSR2 jitter mode** for packs with TAA disabled: MSR2 owns the R2 sequence and accumulates real
@@ -30,7 +30,7 @@ rendering.
 ## Install
 
 1. Install Minecraft 1.21.1 with NeoForge 21.1.264.
-2. Drop `ModernOPT-<version>.jar` into the `mods` folder.
+2. Drop `modernopt-<version>.jar` into the `mods` folder.
 3. Start the game and open **Options -> ModernOPT**, or press `F10`.
 
 Shader packs and the optional video-settings integration are supported but not required.
@@ -47,7 +47,7 @@ Shader packs and the optional video-settings integration are supported but not r
   particle-bound. 64 blocks is a good default; 32 is noticeably cheaper.
 - **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
   sweet spot; 3x/4x need a base frame rate closer to the monitor refresh rate. The HUD and hand
-  stay at the real-frame rate; whole-window keeps its fast scaled path (FSR 1/MSR/Bilinear;
+  stay at the real-frame rate; whole-window keeps its fast scaled path (FSR 1/MSR2/Bilinear/Nearest;
   MSR2 + Iris uses world-only for its split HUD layer), while turning it off gives a native
   HUD/hand at extra cost. Generation is forced off below 40 real FPS and stays
   off when the base rate is too close to the refresh for a full extra frame. Sodium Extra, F3
@@ -63,13 +63,16 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.8** - removed the client light-engine and lightmap interval settings introduced in
-0.9.6/0.9.7. Those options could add light latency without a meaningful steady-state FPS gain;
-vanilla lighting is restored. The 0.9.5 frame-generation presentation fixes, 0.9.4 particle
-distance and generated-FPS reporting remain.
+**0.9.9** - removed dynamic render scale (DRS), SoftScale and the first-generation MSR
+upscaler. MSR2 remains as the only temporal mode, and old configs migrate automatically
+(`FSR2`/`MSR` -> `MSR2`, `SOFT` -> `BILINEAR`). The benchmark now separates the default
+throughput mode, which disables all stage timers and is FPS-comparable, from the opt-in
+`-PbenchProfile` per-stage breakdown, whose FPS must not be compared with a throughput run.
+`displayedFps` is documented and reported as a generated-present count, not a monitor scanout
+measurement. The 0.9.8 light-engine rollback and earlier frame-generation fixes remain.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.8).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.9).
 
 ## License
 
