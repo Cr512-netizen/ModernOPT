@@ -529,6 +529,7 @@ public final class RenderPipeline {
 
     /** Called at the head of {@code GameRenderer#renderLevel}. */
     public static void beginWorldFrame() {
+        LightmapUpdateScheduler.beginFrame();
         WorldCpuProfiler.noteWorldFrame();
         WorldCpuProfiler.maybeLog();
         shadowFrameToken++;
@@ -573,6 +574,7 @@ public final class RenderPipeline {
             lastLevel = minecraft.level;
             net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
             LightUpdateScheduler.reset();
+            LightmapUpdateScheduler.reset();
             resetHistory();
             resetMsr2History();
             lastUpscaler = null;

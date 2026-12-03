@@ -38,6 +38,7 @@ public final class ModernOptSettings {
 
     // Client lighting
     private static volatile int lightUpdateInterval = 2;
+    private static volatile int lightmapUpdateInterval = 2;
 
     // Particles
     private static volatile int particleRenderDistance = 64;
@@ -93,6 +94,7 @@ public final class ModernOptSettings {
         frameGenDebugOverlay = ModernOptConfig.FRAMEGEN_DEBUG_OVERLAY.get();
         frameGenReportFps = ModernOptConfig.FRAMEGEN_REPORT_FPS.get();
         lightUpdateInterval = ModernOptConfig.LIGHT_UPDATE_INTERVAL.get();
+        lightmapUpdateInterval = ModernOptConfig.LIGHTMAP_UPDATE_INTERVAL.get();
         particleRenderDistance = ModernOptConfig.PARTICLE_RENDER_DISTANCE.get();
 
         // MSR2 is selected by the upscaler dropdown; the old boolean is kept only so existing
@@ -235,6 +237,11 @@ public final class ModernOptSettings {
     /** Run the client light engine every N frames; 1 is vanilla. */
     public static int lightUpdateInterval() {
         return lightUpdateInterval;
+    }
+
+    /** Rebuild the 16x16 lightmap texture at most every N frames; 1 is vanilla. */
+    public static int lightmapUpdateInterval() {
+        return lightmapUpdateInterval;
     }
 
     // MSR2 getters

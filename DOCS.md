@@ -548,11 +548,14 @@ every N. This does not reduce the total light work, but it touches the light eng
 keeps large block changes from spreading that work across every frame. The queue is drained on the
 next due frame, so newly placed or broken blocks can keep their old light for up to N frames.
 
-The 16x16 lightmap texture is a separate path: vanilla already rebuilds it only when the light
-state is dirty, at about 20 Hz, so this setting does not touch it. The light engine controls
-block/sky light propagation and the resulting chunk lighting. Set the interval to 1 to restore
-vanilla every-frame updates. Very large changes (explosions, mass fill/clear) can still produce a
-larger batch on the due frame; raise the interval only if that trade-off is acceptable.
+The 16x16 lightmap texture is a separate path with its own `lighting.lightmapInterval` setting
+(1-16 frames, default 2). Vanilla rebuilds the lightmap only when `LightTexture#tick` marks it
+dirty, about 20 times a second; the interval adds a frame budget on top of that. A dirty update
+that lands on a skipped frame stays pending and is applied on the next due frame, so changes are
+delayed rather than lost. 1 lets every dirty update through. The light engine controls block/sky
+light propagation and the resulting chunk lighting. Set either interval to 1 to restore vanilla
+every-frame behaviour. Very large changes (explosions, mass fill/clear) can still produce a larger
+batch on the due frame; raise the interval only if that trade-off is acceptable.
 
 ### Particle render distance
 

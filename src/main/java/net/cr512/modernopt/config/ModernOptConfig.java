@@ -44,6 +44,7 @@ public final class ModernOptConfig {
 
     // Client lighting
     public static final ModConfigSpec.IntValue LIGHT_UPDATE_INTERVAL;
+    public static final ModConfigSpec.IntValue LIGHTMAP_UPDATE_INTERVAL;
 
     // Particles
     public static final ModConfigSpec.IntValue PARTICLE_RENDER_DISTANCE;
@@ -146,6 +147,13 @@ public final class ModernOptConfig {
                         "changes touch the light engine less often. This is not the 16x16 lightmap",
                         "texture, which vanilla already rebuilds at about 20 Hz.")
                 .defineInRange("updateInterval", 2, 1, 8);
+        LIGHTMAP_UPDATE_INTERVAL = b.comment(
+                        "Rebuild the 16x16 lightmap texture every N frames.",
+                        "Vanilla rebuilds it only when the light state is dirty (about 20 times a",
+                        "second). This adds a frame budget on top of that; 1 lets every dirty update",
+                        "through. Higher values coalesce gamma, weather and effect changes and upload",
+                        "the texture less often. New lightmap changes appear up to N frames later.")
+                .defineInRange("lightmapInterval", 2, 1, 16);
         b.pop();
 
         b.comment("Particle rendering.").push("particles");

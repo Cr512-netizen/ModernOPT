@@ -509,6 +509,18 @@ public class ModernOptConfigScreen extends Screen {
         lightInterval.setTooltip(Tooltip.create(
                 Component.translatable("modernopt.option.lightUpdateInterval.tooltip")));
         addRight(lightInterval);
+
+        IntSlider lightmapInterval = new IntSlider(0, 0, COLUMN_WIDTH, 20,
+                Component.translatable("modernopt.option.lightmapUpdateInterval"), 1, 16,
+                ModernOptSettings.lightmapUpdateInterval(),
+                value -> {
+                    ModernOptConfig.LIGHTMAP_UPDATE_INTERVAL.set(value);
+                    ModernOptSettings.refresh();
+                },
+                value -> value == 1 ? "every frame" : "every " + value + " frames");
+        lightmapInterval.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.lightmapUpdateInterval.tooltip")));
+        addRight(lightmapInterval);
     }
 
     /** One slider step is half a frame. Integer values are shown without a trailing ".0". */
