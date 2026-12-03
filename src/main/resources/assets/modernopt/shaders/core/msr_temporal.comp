@@ -4,12 +4,16 @@
 // GL 4.3+ path; GPUs without compute use the spatial MSR2 fallback instead.
 //
 // History layouts (must match MSR2HistoryTarget):
-//   colour : RGBA16F (64 bit; alpha unused)
-//   depth  : R16UI   (packed current depth, 16 bit)
+//   colour : R11G11B10F (32 bit; no alpha, half the bandwidth of RGBA16F)
+//   depth  : R16UI      (packed current depth, 16 bit)
+//
+// R11G11B10F red/green keep 6 mantissa bits and blue 5, against 10 for RGBA16F, so very smooth
+// gradients in the accumulated history can band slightly. That is the accepted trade-off for
+// halving the colour-history bandwidth; no extra precision is invented elsewhere in the pass.
 //
 // The pass reads the current low-resolution frame plus the ping-pong history and writes the
 // accumulated result into the *other* history target. OutputSize is the output-resolution history
-// (RGBA16F + R16UI); InputSize is the low-resolution world colour/depth.
+// (R11G11B10F + R16UI); InputSize is the low-resolution world colour/depth.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -45,8 +49,9 @@ layout(binding = 8) uniform sampler2D LanczosTable;
 layout(binding = 9) uniform sampler2D MotionVectors;
 layout(location = 16) uniform float MotionValid;
 
-// Image load/store outputs.
-layout(rgba16f, binding = 0) writeonly uniform image2D HistoryColorOut;
+// Image load/store outputs. The colour qualifier must match
+// MSR2HistoryTarget.COLOR_FORMAT (GL_R11F_G11F_B10F), and the depth qualifier its R16UI texture.
+layout(r11f_g11f_b10f, binding = 0) writeonly uniform image2D HistoryColorOut;
 layout(r16ui,   binding = 1) writeonly uniform uimage2D HistoryDepthOut;
 
 vec3 rgbToYCoCg(vec3 rgb) {    return vec3(
@@ -487,6 +492,7 @@ void main() {
     }
     outputColor = clamp(outputColor, vec3(0.0), vec3(65504.0));
 
+    // R11G11B10F has no alpha: the fourth component is dropped on store.
     imageStore(HistoryColorOut, pixel, vec4(outputColor, 1.0));
     imageStore(HistoryDepthOut, pixel, uvec4(packDepth(currentDepth), 0u, 0u, 0u));
 }

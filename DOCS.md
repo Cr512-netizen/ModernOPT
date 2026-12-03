@@ -16,13 +16,14 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | Option | Values | What it does |
 | --- | --- | --- |
 | Render scale | 25 - 100 % | Internal world resolution. 75 % means roughly 56 % of the pixels. |
-| Upscaler | `Bilinear`, `Nearest`, `FSR 1`, `MSR2` | Filter used to present the internal image. Bilinear and Nearest always use their own kernel. `MSR2` is the temporal upscaler, built on camera reconstruction plus per-entity motion vectors, with an output-resolution RGBA16F history and a Lanczos-2 base (EASU when the shared toggle is off). |
+| Upscaler | `Bilinear`, `Nearest`, `FSR 1`, `MSR2` | Filter used to present the internal image. Bilinear and Nearest always use their own kernel. `MSR2` is the temporal upscaler, built on camera reconstruction plus per-entity motion vectors, with an output-resolution R11G11B10F history and a Lanczos-2 base (EASU when the shared toggle is off). |
 | Lanczos reconstruction | On / Off | Replaces EASU with Lanczos-2 for FSR 1. MSR2 uses Lanczos-2 when this is on (the default) and EASU when it is off. Bilinear and Nearest keep their own kernel. `Lanczos-3` switches the wider kernel. |
 | Entity motion vectors | On / Off | Per-entity screen-space vectors for MSR2. Moving mobs are reprojected with their own motion instead of relying only on the reactive mask. Disable for an A/B against camera-only reprojection. |
 | FSR sharpness | 0 - 100 % | RCAS strength applied after the FSR 1 EASU upscale. |
 | MSAA | Off, 2x, 4x, 8x, 16x | Multisampling for the world pass (hardware, resolved before the upscale). |
 | SSAA | On / Off | Renders the world at 2x resolution and downsamples with a 2x2 box filter. |
 | FXAA | On / Off | Post-process edge smoothing on the final native-resolution image. |
+| SMAA | On / Off | Morphological anti-aliasing with depth-aware edge detection. Takes precedence over FXAA when both are on. |
 | FP16 world target | On / Off | Render the pre-upscale image into RGBA16F (HDR) instead of RGBA8. |
 | Whole-window | On / Off (default on) | Render the world, hand, HUD, chat and menus at the internal resolution, then present the finished frame through the selected upscaler. Off keeps the HUD native and restores MSR2's temporal history path. |
 | HUD resolution | 50 - 100 % | World-only mode: the HUD is rendered at this percentage of the window; 100 is native. Ignored in whole-window mode, where the HUD follows the internal world resolution. |
@@ -34,8 +35,8 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | Minimum real FPS | 40-120 (default 40) | Force generation off below 40 real FPS. The value can be raised, never lowered. |
 | Status overlay | On / Off | FPS, internal resolution, active filter, MSAA level, shadow held ratio and interval. |
 
-Anti-aliasing order is always *world -> SSAA downsample -> reconstruction filter -> FXAA*, so the
-options compose instead of fighting each other.
+Anti-aliasing order is always *world -> SSAA downsample -> reconstruction filter -> SMAA or FXAA*,
+so the options compose instead of fighting each other. SMAA wins when both post filters are enabled.
 
 ### MSR2
 
@@ -72,10 +73,14 @@ internal size. At the end of the frame MSR2 upscales the world to native resolut
 composited over it. Without a pack, whole-window uses the simpler whole-frame spatial path.
 
 Key properties:
-- History is **RGBA16F colour + R16_UINT depth**, allocated at the **output resolution**. The
+- History is **R11G11B10F colour + R16_UINT depth**, allocated at the **output resolution**. The
   temporal pass therefore keeps the detail it accumulates instead of throwing it away before the
-  final upscale. At 1080p the colour pair is about 32 MiB and the depth pair about 8 MiB, so the
-  ping-pong history costs roughly 40 MiB.
+  final upscale. At 1080p the colour pair is about 16 MiB and the depth pair about 8 MiB, so the
+  ping-pong history costs roughly 24 MiB (down from about 40 MiB with RGBA16F colour).
+- The colour history is 32 bits per pixel with no alpha and half the bandwidth of RGBA16F, but it
+  has fewer mantissa bits (6/6/5 versus 10 per channel), so very smooth gradients can band slightly
+  more in the accumulated image. The bandwidth saving is the reason for the trade; the depth
+  history stays R16_UINT either way.
 - The temporal pass runs as a compute shader on GL 4.3+ and dispatches one thread per output
   pixel; the final pass is RCAS, or a plain copy when sharpening is off.
 - The temporal path runs when the upscale factor is above 1.11x (below about 90 % scale). At
@@ -85,8 +90,8 @@ Key properties:
   below 90 % = temporal if GL 4.3 compute is available, otherwise the spatial fallback. SSAA
   takes priority. With whole-window + a shader pack the world keeps the temporal path and the HUD
   is a separate layer; without a shader pack whole-window uses the spatial path.
-- FXAA is not applied on the MSR2 path; RCAS is the only post filter. Use FSR 1 if FXAA is
-  required.
+- FXAA is not applied on the MSR2 path; RCAS is the reconstruction filter, and optional SMAA
+  (with depth-aware edges) follows it. Use FSR 1 if FXAA specifically is required.
 - Without a shader pack MSR2 applies an R2 sub-pixel jitter and samples the history on the
   unjittered output grid, so accumulated samples do not drift by the difference between jitter
   phases. With a shader pack the pack's TAA owns jitter and MSR2 starts from a stable, unjittered
@@ -259,7 +264,7 @@ Key points:
 * **Shader packs** - supported. A pack sizes its gbuffer and depth targets from
   `Minecraft#getMainRenderTarget()`, so both the field swap and the advanced redirect scale the
   whole shader pipeline, not just the vanilla world pass. While a pack is active MSAA is forced off
-  (the pack owns its multisampled buffers); render scaling, the upscaler and FXAA still apply. The
+  (the pack owns its multisampled buffers); render scaling, the upscaler, SMAA and FXAA still apply. The
   scaled target exposes its own depth version counter through the `Blaze3dRenderTargetExt`
   methods, so depth stays correct when the game switches between the vanilla and the scaled
   target, including after a resize.
@@ -560,6 +565,9 @@ uploads the jar as an artifact.
   [FidelityFX Super Resolution 2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2) design
   (jitter, reprojection, history clamping, RCAS). It shares no code with the FSR 2 reference.
 * FXAA follows Timothy Lottes' original luma-based algorithm.
+* SMAA follows the morphological edge/blend design described by Jimenez et al. This is a compact
+  procedural SMAA 1x implementation (bounded edge search, no area/search LUT textures), extended
+  with scene-depth edge detection.
 
 ## License
 

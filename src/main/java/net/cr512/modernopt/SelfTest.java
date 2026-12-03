@@ -638,6 +638,7 @@ public final class SelfTest {
         result.put("upscaler", benchEnabled ? ModernOptSettings.upscaler().name() : "OFF");
         result.put("ssaa", benchEnabled && ModernOptSettings.ssaa());
         result.put("fxaa", benchEnabled && ModernOptSettings.fxaa());
+        result.put("smaa", benchEnabled && ModernOptSettings.smaa());
         result.put("msaa", benchEnabled ? ModernOptSettings.msaa().name() : "OFF");
         result.put("fp16", benchEnabled && ModernOptSettings.fp16World());
         result.put("msr2Enabled", benchEnabled && ModernOptSettings.msr2Enabled());
@@ -1100,7 +1101,8 @@ public final class SelfTest {
         boolean passthrough = ModernOptSettings.renderScalePercent() >= 100
                 && !ModernOptSettings.ssaa()
                 && ModernOptSettings.msaa().samples() <= 1
-                && !ModernOptSettings.fxaa();
+                && !ModernOptSettings.fxaa()
+                && !ModernOptSettings.smaa();
         if (passthrough) {
             return "native";
         }
@@ -1288,6 +1290,11 @@ public final class SelfTest {
         }
         if (name.contains("!fxaa")) {
             ModernOptConfig.FXAA.set(true);
+            ModernOptConfig.SMAA.set(false);
+        }
+        if (name.contains("!smaa")) {
+            ModernOptConfig.SMAA.set(true);
+            ModernOptConfig.FXAA.set(false);
         }
         int msaaIndex = name.indexOf("!msaa");
         if (msaaIndex >= 0) {
@@ -1374,6 +1381,7 @@ public final class SelfTest {
         ModernOptConfig.SSAA.set(false);
         ModernOptConfig.MSAA.set(MsaaLevel.OFF);
         ModernOptConfig.FXAA.set(false);
+        ModernOptConfig.SMAA.set(false);
         ModernOptConfig.FP16_WORLD.set(false);
         ModernOptConfig.SHOW_OVERLAY.set(true);
     }

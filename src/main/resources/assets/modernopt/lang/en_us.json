@@ -54,6 +54,8 @@
   "modernopt.option.msaa.tooltip": "Multisample anti-aliasing for the world pass. Ignored while a shader pack is active.",
   "modernopt.option.ssaa.tooltip": "Render the world at 2x resolution and downsample. Overrides render scale and MSAA.",
   "modernopt.option.fxaa.tooltip": "Post-process edge smoothing on the final image.",
+  "modernopt.option.smaa": "SMAA",
+  "modernopt.option.smaa.tooltip": "Morphological anti-aliasing with depth-aware edge detection. Takes precedence over FXAA.",
   "modernopt.option.overlay.tooltip": "Show FPS and the current internal resolution.",
   "modernopt.option.fp16.tooltip": "Render the pre-upscale image into a 16-bit float buffer (less banding, more bandwidth).",
   "modernopt.option.logFps.tooltip": "Write FPS statistics to the log every second.",

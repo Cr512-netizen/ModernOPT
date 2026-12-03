@@ -1,0 +1,11 @@
+{
+    "vertex": "modernopt:smaa_neighborhood",
+    "fragment": "modernopt:smaa_neighborhood",
+    "samplers": [
+        { "name": "InputSampler" },
+        { "name": "BlendSampler" }
+    ],
+    "uniforms": [
+        { "name": "InputSize", "type": "float", "count": 2, "values": [ 1.0, 1.0 ] }
+    ]
+}

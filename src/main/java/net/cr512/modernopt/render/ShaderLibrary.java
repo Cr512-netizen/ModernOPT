@@ -42,6 +42,11 @@ public final class ShaderLibrary {
     // MSR2 spatial fallback shader (the temporal pass is a raw compute program)
     public final ShaderInstance msrSpatial;
 
+    /** SMAA edge detection, blend-weight and neighbourhood passes. */
+    public final ShaderInstance smaaEdge;
+    public final ShaderInstance smaaBlend;
+    public final ShaderInstance smaaNeighborhood;
+
     /** Frame generation interpolation pass. */
     public final ShaderInstance frameGen;
     /** Copies scene depth into the filterable history target. */
@@ -50,7 +55,9 @@ public final class ShaderLibrary {
     private ShaderLibrary(ShaderInstance bilinear, ShaderInstance nearest,
                           ShaderInstance box, ShaderInstance fxaa, ShaderInstance easu, ShaderInstance rcas,
                           ShaderInstance blit, ShaderInstance lanczos,
-                          ShaderInstance msrSpatial, ShaderInstance frameGen, ShaderInstance frameGenDepth) {
+                          ShaderInstance msrSpatial, ShaderInstance smaaEdge,
+                          ShaderInstance smaaBlend, ShaderInstance smaaNeighborhood,
+                          ShaderInstance frameGen, ShaderInstance frameGenDepth) {
         this.bilinear = bilinear;
         this.nearest = nearest;
         this.box = box;
@@ -60,6 +67,9 @@ public final class ShaderLibrary {
         this.blit = blit;
         this.lanczos = lanczos;
         this.msrSpatial = msrSpatial;
+        this.smaaEdge = smaaEdge;
+        this.smaaBlend = smaaBlend;
+        this.smaaNeighborhood = smaaNeighborhood;
         this.frameGen = frameGen;
         this.frameGenDepth = frameGenDepth;
     }
@@ -80,6 +90,31 @@ public final class ShaderLibrary {
             msrSpatial = create(resources, "msr_spatial");
         } catch (Throwable throwable) {
             ModernOPT.LOG.error("[ModernOPT] MSR2 spatial shader failed to compile, MSR2 will be unavailable",
+                    throwable);
+        }
+
+        // SMAA is optional: a failure must leave FXAA and every upscaler working.
+        ShaderInstance smaaEdge = null;
+        ShaderInstance smaaBlend = null;
+        ShaderInstance smaaNeighborhood = null;
+        try {
+            smaaEdge = create(resources, "smaa_edge");
+            smaaBlend = create(resources, "smaa_blend");
+            smaaNeighborhood = create(resources, "smaa_neighborhood");
+        } catch (Throwable throwable) {
+            if (smaaEdge != null) {
+                smaaEdge.close();
+                smaaEdge = null;
+            }
+            if (smaaBlend != null) {
+                smaaBlend.close();
+                smaaBlend = null;
+            }
+            if (smaaNeighborhood != null) {
+                smaaNeighborhood.close();
+                smaaNeighborhood = null;
+            }
+            ModernOPT.LOG.error("[ModernOPT] SMAA shaders failed to compile; FXAA stays available",
                     throwable);
         }
 
@@ -116,6 +151,9 @@ public final class ShaderLibrary {
                 create(resources, "blit"),
                 lanczos,
                 msrSpatial,
+                smaaEdge,
+                smaaBlend,
+                smaaNeighborhood,
                 frameGen,
                 frameGenDepth);
     }
@@ -139,6 +177,15 @@ public final class ShaderLibrary {
         if (this.msrSpatial != null) {
             this.msrSpatial.close();
         }
+        if (this.smaaEdge != null) {
+            this.smaaEdge.close();
+        }
+        if (this.smaaBlend != null) {
+            this.smaaBlend.close();
+        }
+        if (this.smaaNeighborhood != null) {
+            this.smaaNeighborhood.close();
+        }
         if (this.frameGen != null) {
             this.frameGen.close();
         }
@@ -150,6 +197,13 @@ public final class ShaderLibrary {
     /** True when MSR2 shaders are available. */
     public boolean hasMsr() {
         return isProgram(this.msrSpatial);
+    }
+
+    /** True when all three SMAA passes are linked. */
+    public boolean hasSmaa() {
+        return isProgram(this.smaaEdge)
+                && isProgram(this.smaaBlend)
+                && isProgram(this.smaaNeighborhood);
     }
 
     /** True when the generic Lanczos reconstruction shader is available. */

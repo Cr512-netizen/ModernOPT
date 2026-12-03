@@ -83,10 +83,11 @@ public final class RenderScaleMath {
 
     /**
      * True when the frame actually needs the off-screen pipeline. At 100% without SSAA,
-     * MSAA or FXAA there is nothing to gain, so vanilla rendering is left untouched.
+     * MSAA, FXAA or SMAA there is nothing to gain, so vanilla rendering is left untouched.
      */
-    public static boolean needsOffscreenPass(int percent, boolean ssaa, boolean msaa, boolean fxaa) {
-        return ssaa || msaa || fxaa || Math.max(MIN_PERCENT, Math.min(100, percent)) != 100;
+    public static boolean needsOffscreenPass(int percent, boolean ssaa, boolean msaa,
+            boolean fxaa, boolean smaa) {
+        return ssaa || msaa || fxaa || smaa || Math.max(MIN_PERCENT, Math.min(100, percent)) != 100;
     }
 
     /** True when the reconstruction pass reduces the image instead of enlarging it. */

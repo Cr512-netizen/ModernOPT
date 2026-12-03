@@ -12,6 +12,7 @@ public final class ModernOptSettings {
     private static volatile boolean enabled = true;
     private static volatile boolean ssaa;
     private static volatile boolean fxaa;
+    private static volatile boolean smaa;
     private static volatile boolean overlay;
     private static volatile boolean logFps = false;
     private static volatile int renderScalePercent = 75;
@@ -66,6 +67,7 @@ public final class ModernOptSettings {
         msaa = ModernOptConfig.MSAA.get();
         ssaa = ModernOptConfig.SSAA.get();
         fxaa = ModernOptConfig.FXAA.get();
+        smaa = ModernOptConfig.SMAA.get();
         shadowMapResolution = ModernOptConfig.SHADOW_MAP_RESOLUTION.get();
         shadowUpdateInterval = ModernOptConfig.SHADOW_UPDATE_INTERVAL.get();
         shadowDynamicSkip = ModernOptConfig.SHADOW_DYNAMIC_SKIP.get();
@@ -105,6 +107,10 @@ public final class ModernOptSettings {
 
     public static boolean fxaa() {
         return fxaa;
+    }
+
+    public static boolean smaa() {
+        return smaa;
     }
 
     public static boolean overlay() {

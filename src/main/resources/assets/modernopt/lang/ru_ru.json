@@ -56,6 +56,8 @@
   "modernopt.option.msaa.tooltip": "Мультисэмплинг мира. Игнорируется, пока активен шейдер-пак.",
   "modernopt.option.ssaa.tooltip": "Рендер мира в 2x разрешении с последующим уменьшением. Заменяет масштаб рендера и MSAA.",
   "modernopt.option.fxaa.tooltip": "Сглаживание краёв на финальном изображении.",
+  "modernopt.option.smaa": "SMAA",
+  "modernopt.option.smaa.tooltip": "Морфологическое сглаживание с детекцией рёбер по глубине. Имеет приоритет над FXAA.",
   "modernopt.option.overlay.tooltip": "Показывать FPS и текущее внутреннее разрешение.",
   "modernopt.option.msrLanczos": "Lanczos-реконструкция",
   "modernopt.option.msrLanczos.tooltip": "Использовать Lanczos-2 для FSR 1 и внутри MSR2. Bilinear и Nearest сохраняют своё ядро.",

@@ -2,7 +2,7 @@
 
 // MSR 2.0 Spatial Pass - fused edge-aware upsampling + CAS sharpening.
 //
-// Input : temporal history at output resolution (RGBA16F), scene depth at source
+// Input : temporal history at output resolution (R11G11B10F), scene depth at source
 //         resolution (DEPTH_COMPONENT).
 // Output: final image at native resolution.
 //
@@ -12,7 +12,7 @@
 //   * the final alpha is 1.0. A zero alpha with blending enabled makes the whole main
 //     framebuffer transparent and therefore black.
 
-uniform sampler2D TemporalColor;    // temporal history at source resolution
+uniform sampler2D TemporalColor;    // temporal history at output resolution
 uniform sampler2D DepthTexture;     // scene depth at source resolution
 
 uniform vec2 InputSize;             // source resolution

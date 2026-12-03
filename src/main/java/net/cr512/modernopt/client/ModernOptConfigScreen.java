@@ -381,8 +381,26 @@ public class ModernOptConfigScreen extends Screen {
                 .create(0, 0, COLUMN_WIDTH, 20, Component.translatable("modernopt.option.fxaa"),
                         (button, value) -> {
                             ModernOptConfig.FXAA.set(value);
+                            if (value) {
+                                ModernOptConfig.SMAA.set(false);
+                            }
                             ModernOptSettings.refresh();
+                            this.rebuildWidgets();
                         }));
+
+        CycleButton<Boolean> smaaButton = CycleButton.onOffBuilder(ModernOptSettings.smaa())
+                .create(0, 0, COLUMN_WIDTH, 20, Component.translatable("modernopt.option.smaa"),
+                        (button, value) -> {
+                            ModernOptConfig.SMAA.set(value);
+                            if (value) {
+                                ModernOptConfig.FXAA.set(false);
+                            }
+                            ModernOptSettings.refresh();
+                            this.rebuildWidgets();
+                        });
+        smaaButton.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.smaa.tooltip")));
+        addRight(smaaButton);
 
         addRight(new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.fp16"), 0, 1,

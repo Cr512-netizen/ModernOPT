@@ -62,7 +62,9 @@ public final class PerformanceOverlay {
         if (ModernOptSettings.ssaa()) {
             builder.append(" | SSAA");
         }
-        if (ModernOptSettings.fxaa()) {
+        if (ModernOptSettings.smaa()) {
+            builder.append(" | SMAA");
+        } else if (ModernOptSettings.fxaa()) {
             builder.append(" | FXAA");
         }
         net.cr512.modernopt.render.ShadowHoldStats shadows =

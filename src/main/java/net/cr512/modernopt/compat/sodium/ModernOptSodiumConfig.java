@@ -45,6 +45,7 @@ public final class ModernOptSodiumConfig implements ConfigEntryPoint {
     private static final ResourceLocation MSAA = id("msaa");
     private static final ResourceLocation SSAA = id("ssaa");
     private static final ResourceLocation FXAA = id("fxaa");
+    private static final ResourceLocation SMAA = id("smaa");
     private static final ResourceLocation OVERLAY = id("overlay");
     private static final ResourceLocation HUD_SCALE = id("hud_scale");
     private static final ResourceLocation WHOLE_WINDOW = id("whole_window");
@@ -141,8 +142,24 @@ public final class ModernOptSodiumConfig implements ConfigEntryPoint {
                         () -> ModernOptConfig.SSAA.get()))
                 .addOption(booleanOption(builder, FXAA, "modernopt.option.fxaa",
                         ModernOptConfig.FXAA.getDefault(),
-                        value -> { ModernOptConfig.FXAA.set(value); ModernOptSettings.refresh(); },
-                        () -> ModernOptConfig.FXAA.get()));
+                        value -> {
+                            ModernOptConfig.FXAA.set(value);
+                            if (value) {
+                                ModernOptConfig.SMAA.set(false);
+                            }
+                            ModernOptSettings.refresh();
+                        },
+                        () -> ModernOptConfig.FXAA.get()))
+                .addOption(booleanOption(builder, SMAA, "modernopt.option.smaa",
+                        ModernOptConfig.SMAA.getDefault(),
+                        value -> {
+                            ModernOptConfig.SMAA.set(value);
+                            if (value) {
+                                ModernOptConfig.FXAA.set(false);
+                            }
+                            ModernOptSettings.refresh();
+                        },
+                        () -> ModernOptConfig.SMAA.get()));
         page.addOptionGroup(antialiasing);
 
         // Iris puts its shader pack button in an unnamed group at the end of the page.

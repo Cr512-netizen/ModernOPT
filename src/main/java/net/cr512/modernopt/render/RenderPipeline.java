@@ -63,6 +63,9 @@ public final class RenderPipeline {
     private static boolean worldTargetSwapped;
     private static TextureTarget fsrTarget;
     private static TextureTarget fxaaTarget;
+    private static TextureTarget smaaColorTarget;
+    private static TextureTarget smaaEdgeTarget;
+    private static TextureTarget smaaBlendTarget;
     private static ShaderLibrary shaders;
     private static boolean shaderFailure;
     private static boolean frameGenShaderFailed;
@@ -167,6 +170,7 @@ public final class RenderPipeline {
     private static int cachedRenderScale = -1;
     private static boolean cachedSsaa = false;
     private static boolean cachedFxaa = false;
+    private static boolean cachedSmaa = false;
     private static int cachedMsaaSamples = 1;
     private static UpscalerType cachedUpscaler = UpscalerType.FSR1;
     private static int cachedFsrEasuSharpness = 0;
@@ -182,6 +186,7 @@ public final class RenderPipeline {
     /** Native-resolution output of the whole-window upscaler, presented at the end of the frame. */
     private static TextureTarget wholeWindowOutput;
     private static boolean loggedWholeWindowFallback;
+    private static boolean loggedSmaaFailure;
     private static boolean loggedWholeWindowMsr2;
 
     // MSR2 cached settings
@@ -329,13 +334,16 @@ public final class RenderPipeline {
     private static boolean offscreenRequested(UpscalerType requested) {
         if (requested == UpscalerType.MSR2
                 && ModernOptSettings.renderScalePercent() >= 100
-                && !ModernOptSettings.ssaa()) {
-            // beginWorldFrame short-circuits MSR2 at 100 % before the FXAA/MSAA checks.
+                && !ModernOptSettings.ssaa()
+                && !ModernOptSettings.fxaa()
+                && !ModernOptSettings.smaa()) {
+            // beginWorldFrame short-circuits MSR2 at 100 % only when no post filter needs
+            // the off-screen target.
             return false;
         }
         return RenderScaleMath.needsOffscreenPass(ModernOptSettings.renderScalePercent(),
                 ModernOptSettings.ssaa(), ModernOptSettings.msaa().samples() > 1,
-                ModernOptSettings.fxaa());
+                ModernOptSettings.fxaa(), ModernOptSettings.smaa());
     }
 
     /** Shows the shared Lanczos toggle in the overlay and benchmark state label. */
@@ -557,7 +565,7 @@ public final class RenderPipeline {
             // At 100% render scale there is nothing to reconstruct: MSR2 must be a pure
             // passthrough here so it can never be slower than native rendering. SSAA is the
             // exception: it deliberately allocates a 2x target even though the scale is 100%.
-            if (!cachedFrameGenEnabled && !cachedSsaa
+            if (!cachedFrameGenEnabled && !cachedSsaa && !cachedFxaa && !cachedSmaa
                     && size[0] >= windowWidth && size[1] >= windowHeight) {
                 resetHistory();
                 resetMsr2History();
@@ -567,7 +575,7 @@ public final class RenderPipeline {
         }
 
         boolean useful = size[0] != windowWidth || size[1] != windowHeight || samples > 1
-                || cachedFxaa || cachedMsrEnabled || cachedFrameGenEnabled;
+                || cachedFxaa || cachedSmaa || cachedMsrEnabled || cachedFrameGenEnabled;
         if (!useful) {
             resetHistory();
             resetMsr2History();
@@ -601,11 +609,11 @@ public final class RenderPipeline {
         }
 
         // Initialize MSR2 history targets if needed. The colour/depth history lives at the
-        // output resolution (RGBA16F + R16UI), so the temporal pass does not throw away the
+        // output resolution (R11G11B10F + R16UI), so the temporal pass does not throw away the
         // detail it just accumulated when the spatial pass upsamples.
         if (cachedMsrEnabled) {
             // Without compute MSR2 takes the spatial fallback; allocating output-resolution
-            // history targets there wastes ~40 MiB and can disturb later target allocation.
+            // history targets there wastes ~24 MiB and can disturb later target allocation.
             if (computeAvailable && msrComputeProgram != null) {
                 ensureMSR2HistoryTargets(outputWidth, outputHeight);
             }
@@ -678,7 +686,8 @@ public final class RenderPipeline {
     private static void cacheSettings() {
         cachedRenderScale = ModernOptSettings.renderScalePercent();
         cachedSsaa = ModernOptSettings.ssaa();
-        cachedFxaa = ModernOptSettings.fxaa();
+        cachedSmaa = ModernOptSettings.smaa();
+        cachedFxaa = ModernOptSettings.fxaa() && !cachedSmaa;
         cachedMsaaSamples = ModernOptSettings.msaa().samples();
         cachedUpscaler = ModernOptSettings.upscaler();
         cachedFsrEasuSharpness = ModernOptSettings.fsrEasuSharpness();
@@ -1603,6 +1612,7 @@ public final class RenderPipeline {
             } else {
                 reconstructSpatial(main, world);
             }
+            applySmaa(main, world);
             worldReady = true;
         } catch (Throwable throwable) {
             ModernOPT.LOG.error("[ModernOPT] reconstruction failed, falling back to a plain blit", throwable);
@@ -1654,7 +1664,8 @@ public final class RenderPipeline {
         UpscalerType upscaler = cachedUpscaler;
         float rcasSharpness = (upscaler == UpscalerType.MSR2
                 ? cachedMsrSharpness : cachedFsrRcasSharpness) / 100.0F;
-        boolean fxaa = cachedFxaa;
+        // SMAA owns the post-AA slot when enabled; FXAA is the fallback only.
+        boolean fxaa = cachedFxaa && !cachedSmaa;
         ShaderLibrary library = shaders;
         // FSR 1 / MSR2 render an unjittered frame; only the MSR2 temporal prepass de-jitters EASU.
         setUniform2f(library.easu, "Jitter", 0.0F, 0.0F);
@@ -1776,6 +1787,106 @@ public final class RenderPipeline {
             fxaaTarget = new TextureTarget(width, height, false, false);
         }
         return fxaaTarget;
+    }
+
+    private static TextureTarget ensureSmaaTarget(TextureTarget target, int width, int height) {
+        if (target == null || target.width != width || target.height != height) {
+            if (target != null) {
+                target.destroyBuffers();
+            }
+            target = new TextureTarget(width, height, false, false);
+            target.setFilterMode(GL11C.GL_NEAREST);
+        }
+        return target;
+    }
+
+    /**
+     * Runs the SMAA edge/blend/neighbourhood chain over the already reconstructed frame.
+     * The colour is copied to a scratch target first, because the destination texture cannot be
+     * sampled while it is also the framebuffer attachment.
+     */
+    private static void applySmaa(RenderTarget destination, RenderTarget depthSource) {
+        if (!cachedSmaa || destination == null) {
+            return;
+        }
+        ShaderLibrary library = shaders;
+        if (library == null || !library.hasSmaa()) {
+            if (!loggedSmaaFailure) {
+                loggedSmaaFailure = true;
+                ModernOPT.LOG.warn("[ModernOPT] SMAA shaders are unavailable; leaving the "
+                        + "reconstructed image without post-AA");
+            }
+            return;
+        }
+        int width = destination.width;
+        int height = destination.height;
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        int depthTexture = depthSource != null ? depthSource.getDepthTextureId() : 0;
+        int depthWidth = depthSource != null ? depthSource.width : width;
+        int depthHeight = depthSource != null ? depthSource.height : height;
+        // Iris owns the scene depth while a pack is active. Its texture is single sampled and
+        // lives at the internal resolution, which is still useful as an edge signal.
+        if (IrisCompat.isShaderPackInUse()) {
+            int irisDepth = IrisCompat.depthTextureId();
+            if (irisDepth > 0) {
+                depthTexture = irisDepth;
+                depthWidth = depthSource != null ? depthSource.width : width;
+                depthHeight = depthSource != null ? depthSource.height : height;
+            }
+        }
+        boolean depthValid = depthTexture != 0
+                && !(depthSource instanceof ScaledRenderTarget scaled && scaled.activeSamples() > 1);
+        float depthThreshold = (float) ModernOptSettings.msr2DepthThreshold();
+
+        smaaColorTarget = ensureSmaaTarget(smaaColorTarget, width, height);
+        smaaEdgeTarget = ensureSmaaTarget(smaaEdgeTarget, width, height);
+        smaaBlendTarget = ensureSmaaTarget(smaaBlendTarget, width, height);
+        ShaderLibrary.beginPassState();
+        try {
+            // Copy the reconstructed colour out of the destination before sampling it.
+            smaaColorTarget.bindWrite(true);
+            ShaderLibrary.drawBlit(library.blit, destination.getColorTextureId(),
+                    width, height, width, height);
+
+            smaaEdgeTarget.bindWrite(true);
+            library.smaaEdge.setSampler("InputSampler", smaaColorTarget.getColorTextureId());
+            library.smaaEdge.setSampler("DepthSampler", depthTexture);
+            setUniform2f(library.smaaEdge, "InputSize", width, height);
+            setUniform2f(library.smaaEdge, "DepthSize", depthWidth, depthHeight);
+            setUniform4f(library.smaaEdge, "Params", depthThreshold,
+                    depthValid ? 1.0F : 0.0F, 0.05F, 0.0F);
+            library.smaaEdge.apply();
+            drawFullscreenQuad();
+            library.smaaEdge.clear();
+
+            smaaBlendTarget.bindWrite(true);
+            library.smaaBlend.setSampler("InputSampler", smaaEdgeTarget.getColorTextureId());
+            setUniform2f(library.smaaBlend, "InputSize", width, height);
+            library.smaaBlend.apply();
+            drawFullscreenQuad();
+            library.smaaBlend.clear();
+
+            destination.bindWrite(true);
+            library.smaaNeighborhood.setSampler("InputSampler",
+                    smaaColorTarget.getColorTextureId());
+            library.smaaNeighborhood.setSampler("BlendSampler",
+                    smaaBlendTarget.getColorTextureId());
+            setUniform2f(library.smaaNeighborhood, "InputSize", width, height);
+            library.smaaNeighborhood.apply();
+            drawFullscreenQuad();
+            library.smaaNeighborhood.clear();
+        } catch (Throwable throwable) {
+            if (!loggedSmaaFailure) {
+                loggedSmaaFailure = true;
+                ModernOPT.LOG.warn("[ModernOPT] SMAA pass failed; leaving the reconstructed image",
+                        throwable);
+            }
+        } finally {
+            ShaderLibrary.endPassState();
+            destination.bindWrite(true);
+        }
     }
 
     /** Resets the MSR2 jitter/pose state so the next frame starts a fresh sequence. */
@@ -1998,6 +2109,7 @@ public final class RenderPipeline {
                 }
             }
             if (reconstructed) {
+                applySmaa(output, main);
                 compositeWholeWindowUi(output);
                 output.unbindWrite();
                 presentWholeWindow(output.getColorTextureId(), output.width, output.height,
@@ -2232,6 +2344,7 @@ public final class RenderPipeline {
         shaderFailure = false;
         msrShaderFailure = false;
         frameGenShaderFailed = false;
+        loggedSmaaFailure = false;
         // A changed reconstruction kernel must not be blended with history produced by the old
         // one; both temporal histories restart on the next frame.
         resetHistory();
@@ -2620,6 +2733,18 @@ public final class RenderPipeline {
         if (fxaaTarget != null) {
             fxaaTarget.destroyBuffers();
             fxaaTarget = null;
+        }
+        if (smaaColorTarget != null) {
+            smaaColorTarget.destroyBuffers();
+            smaaColorTarget = null;
+        }
+        if (smaaEdgeTarget != null) {
+            smaaEdgeTarget.destroyBuffers();
+            smaaEdgeTarget = null;
+        }
+        if (smaaBlendTarget != null) {
+            smaaBlendTarget.destroyBuffers();
+            smaaBlendTarget = null;
         }
         if (wholeWindowOutput != null) {
             wholeWindowOutput.destroyBuffers();
@@ -3150,6 +3275,12 @@ public final class RenderPipeline {
     private static void setUniform3f(ShaderInstance shader, String name, float x, float y, float z) {
         Uniform u = shader.getUniform(name);
         if (u != null) u.set(x, y, z);
+    }
+
+    private static void setUniform4f(ShaderInstance shader, String name, float x, float y,
+            float z, float w) {
+        Uniform u = shader.getUniform(name);
+        if (u != null) u.set(x, y, z, w);
     }
 
     private static void setUniformMatrix4f(ShaderInstance shader, String name, Matrix4f mat) {

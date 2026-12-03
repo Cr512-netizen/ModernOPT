@@ -1,0 +1,10 @@
+{
+    "vertex": "modernopt:smaa_blend",
+    "fragment": "modernopt:smaa_blend",
+    "samplers": [
+        { "name": "InputSampler" }
+    ],
+    "uniforms": [
+        { "name": "InputSize", "type": "float", "count": 2, "values": [ 1.0, 1.0 ] }
+    ]
+}

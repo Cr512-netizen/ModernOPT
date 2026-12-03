@@ -22,7 +22,7 @@ rendering.
   stay at the real-frame rate, so they never warp. Follows the active presentation path
   (whole-window or world-only).
 - **Native HUD** when whole-window is off; whole-window mode scales the HUD with the world.
-- **MSAA, SSAA and FXAA** options, with sensible fallbacks when a shader pack owns the pipeline.
+- **MSAA, SSAA, FXAA and SMAA** options, with sensible fallbacks when a shader pack owns the pipeline.
 - **Particle render distance** (8-256 blocks, default 64): distant particles are skipped before
   their vertices are built, which cuts the particle pass cost in busy scenes without changing
   server-side spawning or simulation.
@@ -63,16 +63,14 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.9** - removed dynamic render scale (DRS), SoftScale and the first-generation MSR
-upscaler. MSR2 remains as the only temporal mode, and old configs migrate automatically
-(`FSR2`/`MSR` -> `MSR2`, `SOFT` -> `BILINEAR`). The benchmark now separates the default
-throughput mode, which disables all stage timers and is FPS-comparable, from the opt-in
-`-PbenchProfile` per-stage breakdown, whose FPS must not be compared with a throughput run.
-`displayedFps` is documented and reported as a generated-present count, not a monitor scanout
-measurement. The 0.9.8 light-engine rollback and earlier frame-generation fixes remain.
+**0.9.10** - MSR2's temporal history now uses R11G11B10F instead of RGBA16F: 32 bits per pixel,
+no alpha and half the colour bandwidth, at the cost of slightly fewer mantissa bits in very smooth
+gradients. Added SMAA with depth-aware edge detection: a compact three-pass morphological filter
+that takes precedence over FXAA, works at 100 % scale and applies after FSR 1, Bilinear, Nearest
+and MSR2. The 0.9.9 DRS/SoftScale/legacy-MSR removal and benchmark rework remain.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.9).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.10).
 
 ## License
 

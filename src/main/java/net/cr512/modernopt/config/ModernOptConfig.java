@@ -21,6 +21,7 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.EnumValue<MsaaLevel> MSAA;
     public static final ModConfigSpec.BooleanValue SSAA;
     public static final ModConfigSpec.BooleanValue FXAA;
+    public static final ModConfigSpec.BooleanValue SMAA;
     public static final ModConfigSpec.BooleanValue FP16_WORLD;
     public static final ModConfigSpec.BooleanValue SHOW_OVERLAY;
     public static final ModConfigSpec.BooleanValue LOG_FPS;
@@ -142,6 +143,9 @@ public final class ModernOptConfig {
                         "Ignored while an Iris shader pack is active (the pack owns the post chain).")
                 .define("ssaa", false);
         FXAA = b.comment("Post-process edge smoothing on the final image.").define("fxaa", false);
+        SMAA = b.comment("SMAA post-process with depth-aware edge detection.",
+                        "Takes precedence over FXAA when both are enabled.")
+                .define("smaa", false);
         FP16_WORLD = b.comment(
                         "Render the internal (before-upscale) world image into a 16-bit float (RGBA16F) buffer.",
                         "Shader packs produce HDR colours, so this avoids quantising the image before the upscaler",
@@ -161,7 +165,7 @@ public final class ModernOptConfig {
                         "the scaled main target and rebuilds generated frames at the internal world",
                         "resolution; the HUD and hand stay stable at that scale. Turning whole-window",
                         "off uses the native world-only path for a native HUD and hand, at extra cost.",
-                        "Requires an off-screen world target (render scale below 100% or FXAA/MSAA).")
+                        "Requires an off-screen world target (render scale below 100% or FXAA/SMAA/MSAA).")
                 .define("enabled", false);
         FRAMEGEN_MULTIPLIER = b.comment(
                         "Frames displayed per real frame: 2x, 3x or 4x.",

@@ -81,6 +81,7 @@ State suffixes used by the harness:
 | `!msaaN` | Audit switch: requests MSAA 2/4/8/16. Ignored while a shader pack is active. |
 | `!ssaa` | Audit switch: requests SSAA. Ignored while a shader pack is active. |
 | `!fxaa` | Audit switch: enables FXAA for the state. |
+| `!smaa` | Audit switch: enables SMAA (depth-aware edge detection) for the state; forces FXAA off. |
 | `!nohist` | Audit switch: forces MSR2's history blend to zero and outputs the reconstructed current frame. Isolates spatial reconstruction from temporal history. |
 | `!nopacktaa` | Audit switch: tells MSR2 the shader pack has no TAA, so MSR2 supplies its own R2 jitter. `!packtaa` restores the default. |
 | `!fg2` / `!fg3` / `!fg4` | Enables frame generation for the state with the given multiplier. Without the suffix frame generation is off, so normal benchmark states stay comparable within the same run. |
