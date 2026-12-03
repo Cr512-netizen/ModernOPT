@@ -17,10 +17,14 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.glfw.GLFWVidMode;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL30C;
+import org.lwjgl.system.MemoryStack;
+
+import java.nio.IntBuffer;
 
 /**
  * Frame generation for ModernOPT.
@@ -37,10 +41,11 @@ import org.lwjgl.opengl.GL30C;
  * comparing it with the clean world image. This keeps text and the held item
  * stable without a separate transparent UI target.</p>
  *
- * <p>Frame generation intentionally uses the classic world-only presentation
- * path. Whole-window scaling puts the HUD at the internal world resolution, so
- * {@link RenderPipeline} temporarily overrides it while frame generation is
- * active; the player's setting is not written back to disk.</p>
+ * <p>Frame generation follows the active presentation path. In whole-window
+ * mode the history is captured at the internal world resolution and the HUD and
+ * hand are composited from the current real frame at that scale; the fast scaled
+ * path is kept. With whole-window off, the history is native and the HUD/hand
+ * stay native, at extra cost below 100 % scale.</p>
  */
 public final class FrameGenPipeline {
 
@@ -64,10 +69,15 @@ public final class FrameGenPipeline {
 
     private static int lastGeneratedFrames;
     private static int lastEffectiveMultiplier = 1;
+    private static double smoothedEffectiveMultiplier = 1.0D;
+    private static double smoothedDisplayedFps;
     private static double lastGeneratedCostMs;
 
     private static long lastGameFrameNanos;
     private static double smoothedGameFrameNanos;
+
+    private static long cachedRefreshNanos;
+    private static int cachedRefreshRate = 60;
 
     private static boolean loggedActive;
     private static boolean loggedFailure;
@@ -112,15 +122,18 @@ public final class FrameGenPipeline {
      * presented frame rate, otherwise it is the measured real frame rate.
      */
     public static int reportedFps(int original) {
-        if (!isRequested() || !ModernOptSettings.frameGenReportFps()) {
+        if (!isRequested() || !ModernOptSettings.frameGenReportFps() || !isActive()) {
             return original;
         }
-        double real = realFps();
-        if (real <= 0.0D) {
-            return original;
+        double displayed = smoothedDisplayedFps;
+        if (displayed <= 0.0D) {
+            double real = realFps();
+            if (real <= 0.0D) {
+                return original;
+            }
+            displayed = real * Math.max(1.0D, smoothedEffectiveMultiplier);
         }
-        int multiplier = Math.max(1, lastEffectiveMultiplier);
-        return Math.max(original, (int) Math.round(real * multiplier));
+        return Math.max(original, (int) Math.round(displayed));
     }
 
     /** True when the user asked for frame generation and the shaders are available. */
@@ -238,18 +251,12 @@ public final class FrameGenPipeline {
         }
         uiActive = true;
         uiReady = false;
+        blitColor(main, presentTarget);
         GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, presentTarget.frameBufferId);
         GL11C.glViewport(0, 0, presentTarget.width, presentTarget.height);
         GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
         GL11C.glColorMask(true, true, true, true);
         GL11C.glDepthMask(false);
-        ShaderLibrary.beginPassState();
-        try {
-            ShaderLibrary.drawBlit(library.blit, main.getColorTextureId(),
-                    main.width, main.height, presentTarget.width, presentTarget.height);
-        } finally {
-            ShaderLibrary.endPassState();
-        }
         GL11C.glDepthMask(true);
         GL11C.glClearDepth(1.0D);
         GL11C.glClear(GL11C.GL_DEPTH_BUFFER_BIT);
@@ -281,8 +288,7 @@ public final class FrameGenPipeline {
      * The real frame is drawn last so Minecraft's own swap presents it.
      */
     public static boolean present(Minecraft minecraft) {
-        if (minecraft == null || !frameArmed || !shadersReady()
-                || currentSlot < 0 || RenderPipeline.wholeWindowActive()) {
+        if (minecraft == null || !frameArmed || !shadersReady() || currentSlot < 0) {
             return false;
         }
         Frame current = FRAMES[currentSlot];
@@ -291,8 +297,16 @@ public final class FrameGenPipeline {
         }
         int windowWidth = minecraft.getWindow().getWidth();
         int windowHeight = minecraft.getWindow().getHeight();
-        if (windowWidth <= 0 || windowHeight <= 0
-                || presentTarget == null || !uiReady
+        if (windowWidth <= 0 || windowHeight <= 0) {
+            return false;
+        }
+        boolean wholeWindow = RenderPipeline.wholeWindowActive();
+        RenderTarget main = minecraft.getMainRenderTarget();
+        if (wholeWindow) {
+            if (main == null) {
+                return false;
+            }
+        } else if (presentTarget == null || !uiReady
                 || presentTarget.width != windowWidth || presentTarget.height != windowHeight) {
             return false;
         }
@@ -300,6 +314,9 @@ public final class FrameGenPipeline {
         if (library == null || !library.hasFrameGen()) {
             return false;
         }
+        int uiTexture = wholeWindow
+                ? main.getColorTextureId() : presentTarget.getColorTextureId();
+        int viewmodelTexture = current.color.getColorTextureId();
         Frame previous = validFrames >= 2 ? FRAMES[(currentSlot + 1) & 1] : current;
         int generated = generatedFrameCount();
         long generatedStart = System.nanoTime();
@@ -309,15 +326,25 @@ public final class FrameGenPipeline {
                 float t = index / (float) (generated + 1);
                 intermediatePose(previous.pose, current.pose, t);
                 drawInterpolated(library, previous, current, t,
-                        windowWidth, windowHeight);
+                        windowWidth, windowHeight, uiTexture, viewmodelTexture);
                 GLFW.glfwSwapBuffers(minecraft.getWindow().getWindow());
             }
-            drawFinal(library, windowWidth, windowHeight);
+            if (!wholeWindow) {
+                drawFinal(library, windowWidth, windowHeight);
+            }
+            double instantMultiplier = generated + 1.0D;
+            smoothedEffectiveMultiplier = smoothedEffectiveMultiplier * 0.9D + instantMultiplier * 0.1D;
             lastGeneratedFrames = generated;
-            lastEffectiveMultiplier = generated + 1;
+            lastEffectiveMultiplier = (int) Math.round(smoothedEffectiveMultiplier);
+            double instantDisplayed = realFps() * instantMultiplier;
+            smoothedDisplayedFps = smoothedDisplayedFps == 0.0D
+                    ? instantDisplayed : smoothedDisplayedFps * 0.9D + instantDisplayed * 0.1D;
             lastGeneratedCostMs = generated > 0
                     ? (System.nanoTime() - generatedStart) / 1_000_000.0 / generated : 0.0;
-            return true;
+            // In whole-window mode the real frame is still presented by
+            // RenderPipeline.endWholeWindowFrame(). Returning false at this point
+            // asks WindowMixin to run that pass after the generated frames.
+            return !wholeWindow;
         } catch (Throwable throwable) {
             frameArmed = false;
             if (!loggedFailure) {
@@ -329,7 +356,8 @@ public final class FrameGenPipeline {
     }
 
     private static void drawInterpolated(ShaderLibrary library, Frame previous, Frame current,
-                                         float t, int windowWidth, int windowHeight) {
+                                         float t, int windowWidth, int windowHeight,
+                                         int uiTexture, int viewmodelTexture) {
         GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
         GL11C.glViewport(0, 0, windowWidth, windowHeight);
         ShaderLibrary.beginPassState();
@@ -340,8 +368,8 @@ public final class FrameGenPipeline {
                     previous.depth.getColorTextureId(),
                     current.depth.getColorTextureId(),
                     current.motionValid ? current.motion.getColorTextureId() : dummyTexture(),
-                    presentTarget.getColorTextureId(),
-                    current.color.getColorTextureId(),
+                    uiTexture,
+                    viewmodelTexture,
                     previous.pose.inverseViewProjection,
                     current.pose.inverseViewProjection,
                     previous.pose.viewProjection,
@@ -362,14 +390,7 @@ public final class FrameGenPipeline {
     private static void drawFinal(ShaderLibrary library, int windowWidth, int windowHeight) {
         GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
         GL11C.glViewport(0, 0, windowWidth, windowHeight);
-        ShaderLibrary.beginPassState();
-        try {
-            ShaderLibrary.drawBlit(library.blit, presentTarget.getColorTextureId(),
-                    windowWidth, windowHeight, windowWidth, windowHeight);
-        } finally {
-            ShaderLibrary.endPassState();
-            GlStateManager._glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
-        }
+        blitColor(presentTarget, null);
     }
 
     private static int generatedFrameCount() {
@@ -408,14 +429,60 @@ public final class FrameGenPipeline {
     }
 
     private static int displayRefreshRate() {
+        long now = System.nanoTime();
+        if (cachedRefreshRate > 0 && now - cachedRefreshNanos < 1_000_000_000L) {
+            return cachedRefreshRate;
+        }
         try {
-            long monitor = GLFW.glfwGetPrimaryMonitor();
+            Minecraft minecraft = Minecraft.getInstance();
+            long window = minecraft != null ? minecraft.getWindow().getWindow() : 0L;
+            long monitor = window != 0L ? GLFW.glfwGetWindowMonitor(window) : 0L;
+            if (monitor == 0L && window != 0L) {
+                monitor = monitorForWindow(window);
+            }
+            if (monitor == 0L) {
+                monitor = GLFW.glfwGetPrimaryMonitor();
+            }
             GLFWVidMode mode = monitor != 0L ? GLFW.glfwGetVideoMode(monitor) : null;
             int rate = mode != null ? mode.refreshRate() : 60;
-            return rate > 0 ? rate : 60;
+            cachedRefreshRate = rate > 0 ? rate : 60;
         } catch (Throwable ignored) {
-            return 60;
+            cachedRefreshRate = 60;
         }
+        cachedRefreshNanos = now;
+        return cachedRefreshRate;
+    }
+
+    /** Finds the monitor under a windowed game so a 144 Hz side screen is not detected as 60 Hz. */
+    private static long monitorForWindow(long window) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer x = stack.mallocInt(1);
+            IntBuffer y = stack.mallocInt(1);
+            IntBuffer width = stack.mallocInt(1);
+            IntBuffer height = stack.mallocInt(1);
+            GLFW.glfwGetWindowPos(window, x, y);
+            GLFW.glfwGetWindowSize(window, width, height);
+            int centerX = x.get(0) + width.get(0) / 2;
+            int centerY = y.get(0) + height.get(0) / 2;
+            PointerBuffer monitors = GLFW.glfwGetMonitors();
+            for (int i = 0; i < monitors.limit(); i++) {
+                long monitor = monitors.get(i);
+                GLFW.glfwGetMonitorPos(monitor, x, y);
+                GLFWVidMode mode = GLFW.glfwGetVideoMode(monitor);
+                if (mode == null) {
+                    continue;
+                }
+                int monitorX = x.get(0);
+                int monitorY = y.get(0);
+                if (centerX >= monitorX && centerX < monitorX + mode.width()
+                        && centerY >= monitorY && centerY < monitorY + mode.height()) {
+                    return monitor;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall back to the primary monitor.
+        }
+        return 0L;
     }
 
     // ------------------------------------------------------------------
@@ -470,14 +537,24 @@ public final class FrameGenPipeline {
     }
 
     private static void copyColor(ShaderLibrary library, RenderTarget source, Frame frame) {
-        frame.color.bindWrite(true);
-        ShaderLibrary.beginPassState();
-        try {
-            ShaderLibrary.drawBlit(library.blit, source.getColorTextureId(),
-                    source.width, source.height, width, height);
-        } finally {
-            ShaderLibrary.endPassState();
-        }
+        blitColor(source, frame.color);
+    }
+
+    /**
+     * Full-screen colour copies use the driver blit path instead of a shader. The
+     * history targets are written every real frame, so a shader pass here costs
+     * more than the generated frame itself when the game already runs near the
+     * refresh rate.
+     */
+    private static void blitColor(RenderTarget source, RenderTarget destination) {
+        int drawFramebuffer = destination != null ? destination.frameBufferId : 0;
+        GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, source.frameBufferId);
+        GL30C.glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+        GL30C.glBlitFramebuffer(0, 0, source.width, source.height,
+                0, 0, destination != null ? destination.width : source.width,
+                destination != null ? destination.height : source.height,
+                GL11C.GL_COLOR_BUFFER_BIT, GL11C.GL_LINEAR);
+        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
     }
 
     private static boolean copyDepth(ShaderLibrary library, RenderTarget main,
@@ -550,6 +627,11 @@ public final class FrameGenPipeline {
         return lastEffectiveMultiplier;
     }
 
+    /** Smoothed presented frames per real frame; fractional when refresh headroom is partial. */
+    public static double effectiveMultiplierAverage() {
+        return smoothedEffectiveMultiplier;
+    }
+
     public static double generatedCostMs() {
         return lastGeneratedCostMs;
     }
@@ -560,7 +642,10 @@ public final class FrameGenPipeline {
 
     /** Last composited real frame for screenshots, or {@code null} when idle. */
     public static RenderTarget presentedFrameTarget() {
-        return isRequested() && frameArmed ? presentTarget : null;
+        if (!isRequested() || !frameArmed || RenderPipeline.wholeWindowActive()) {
+            return null;
+        }
+        return presentTarget;
     }
 
     /**
@@ -580,6 +665,8 @@ public final class FrameGenPipeline {
         currentSlot = -1;
         lastGeneratedFrames = 0;
         lastEffectiveMultiplier = 1;
+        smoothedEffectiveMultiplier = 1.0D;
+        smoothedDisplayedFps = 0.0D;
     }
 
     /** Drops the history and the native presentation target. */
@@ -594,6 +681,8 @@ public final class FrameGenPipeline {
         currentSlot = -1;
         lastGeneratedFrames = 0;
         lastEffectiveMultiplier = 1;
+        smoothedEffectiveMultiplier = 1.0D;
+        smoothedDisplayedFps = 0.0D;
         width = 0;
         height = 0;
         destroyFrames();

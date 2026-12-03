@@ -19,7 +19,8 @@ rendering.
   the measured FPS. The manual shadow interval remains available.
 - **Frame generation 2x-4x**: in-between frames are interpolated from the previous and current
   real world images, their depth and MSR2 entity motion vectors. The HUD and first-person hand
-  stay at the real-frame rate, so they never warp. Uses the world-only presentation path.
+  stay at the real-frame rate, so they never warp. Follows the active presentation path
+  (whole-window or world-only).
 - **Native HUD** when whole-window is off; whole-window mode scales the HUD with the world.
 - **MSAA, SSAA and FXAA** options, with sensible fallbacks when a shader pack owns the pipeline.
 - **Particle render distance** (8-256 blocks, default 64): distant particles are skipped before
@@ -46,10 +47,12 @@ Shader packs and the optional video-settings integration are supported but not r
   particle-bound. 64 blocks is a good default; 32 is noticeably cheaper.
 - **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
   sweet spot; 3x/4x need a base frame rate closer to the monitor refresh rate. The HUD and hand
-  stay at the real-frame rate; whole-window is temporarily replaced by the world-only layout
-  while it is on. Generation is forced off below 40 real FPS. Sodium Extra, F3 and the ModernOPT
-  overlay show the generated rate by default; turn off **Show generated FPS** to see the real
-  game rate instead.
+  stay at the real-frame rate; whole-window keeps its fast scaled path (FSR 1/MSR/Bilinear;
+  MSR2 + Iris uses world-only for its split HUD layer), while turning it off gives a native
+  HUD/hand at extra cost. Generation is forced off below 40 real FPS and stays
+  off when the base rate is too close to the refresh for a full extra frame. Sodium Extra, F3
+  and the ModernOPT overlay show the generated rate by default; turn off **Show generated FPS**
+  to see the real game rate instead.
 
 ## Documentation
 
@@ -60,12 +63,16 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.4** - particle render distance. A new `particles.renderDistance` setting (8-256 blocks,
-default 64) and a **Particle render distance** slider skip distant particles before their vertex
-data is built. This reduces the particle pass cost in busy scenes while leaving server-side
-spawning and simulation untouched. The 0.9.2 generated-FPS reporting and 0.9.3 loading
-optimisations are included. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.4).
+**0.9.5** - frame-generation presentation fixes. Frame generation no longer forces the slower
+world-only path for FSR 1, MSR and Bilinear, so at 75 % scale it keeps the whole-window path
+instead of dropping from ~139 to ~89 real FPS. Whole-window frame generation captures the clean
+world at the internal resolution and composites the current HUD/hand at that scale; native UI is
+still available by turning whole-window off. MSR2 + Iris keeps the world-only path because its
+split HUD layer needs it. A level-change reset that cleared the frame-generation history every
+frame in whole-window mode was fixed, and displayed-FPS reporting now detects the monitor under
+the window. Generation still requires a full extra frame of refresh headroom, so at ~139 FPS on a
+144 Hz display it stays idle rather than adding irregular stutter frames. See the
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.5).
 
 ## License
 

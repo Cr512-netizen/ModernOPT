@@ -188,7 +188,7 @@ public final class RenderPipeline {
     private static int cachedSoftness = 35;
     private static boolean cachedScaleWholeWindow;
     private static boolean cachedFrameGenEnabled;
-    private static boolean loggedFrameGenWorldOnly;
+    private static boolean loggedFrameGenMsrWorldOnly;
     private static boolean wholeWindowActive;
     /** True when whole-window uses the split world/UI path with full temporal upscaling. */
     private static boolean wholeWindowTemporalSplit;
@@ -565,10 +565,22 @@ public final class RenderPipeline {
             return;
         }
 
-        // A new level invalidates the frame-generation history before any frame
-        // decision is made; the old world's depth and motion vectors are meaningless.
+        // A new level invalidates all temporal histories before any frame decision
+        // is made; the old world's depth and motion vectors are meaningless. This
+        // must run before the whole-window branch returns, otherwise that branch
+        // would clear the frame-generation state on every frame.
         if (minecraft.level != lastLevel) {
+            lastLevel = minecraft.level;
             net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
+            resetHistory();
+            resetMsr2History();
+            lastUpscaler = null;
+            // Do not compare the first camera pose of a new world with the previous dimension.
+            movingResolutionPoseValid = false;
+            movingResolutionActive = false;
+            movingResolutionStillFrames = 0;
+            // Do not carry a held shadow map across a dimension/world change.
+            shadowHoldResetTargets();
         }
 
         // Cache settings once per frame
@@ -635,20 +647,6 @@ public final class RenderPipeline {
         if (windowWidth <= 0 || windowHeight <= 0) {
             resetHistory();
             return;
-        }
-
-        if (minecraft.level != lastLevel) {
-            lastLevel = minecraft.level;
-            net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
-            resetHistory();
-            resetMsr2History();
-            lastUpscaler = null;
-            // Do not compare the first camera pose of a new world with the previous dimension.
-            movingResolutionPoseValid = false;
-            movingResolutionActive = false;
-            movingResolutionStillFrames = 0;
-            // Do not carry a held shadow map across a dimension/world change.
-            shadowHoldResetTargets();
         }
 
         UpscalerType requested = cachedUpscaler;
@@ -936,21 +934,21 @@ public final class RenderPipeline {
         cachedSoftness = ModernOptSettings.softness();
         cachedScaleWholeWindow = ModernOptSettings.scaleWholeWindow();
         cachedFrameGenEnabled = ModernOptSettings.frameGenEnabled();
-        if (cachedFrameGenEnabled && cachedScaleWholeWindow) {
-            // Frame generation needs a native-resolution UI and hand layer. Whole-window
-            // deliberately renders the HUD at the internal world size, so it cannot provide
-            // the clean layer split. The setting is not written back to disk: turning frame
-            // generation off restores the player's whole-window preference.
-            cachedScaleWholeWindow = false;
-            if (!loggedFrameGenWorldOnly) {
-                loggedFrameGenWorldOnly = true;
-                ModernOPT.LOG.info("[ModernOPT] frame generation uses the world-only presentation "
-                        + "path so the HUD and hand stay native");
-            }
-        }
 
         // MSR2
         cachedMsrEnabled = cachedUpscaler == UpscalerType.MSR2;
+        if (cachedFrameGenEnabled && cachedScaleWholeWindow && cachedMsrEnabled
+                && IrisCompat.isShaderPackInUse()) {
+            // The split MSR2 UI layer has its own native HUD target. Frame
+            // generation keeps its proven world-only path there instead of
+            // compositing a second UI copy before the temporal reconstruction.
+            cachedScaleWholeWindow = false;
+            if (!loggedFrameGenMsrWorldOnly) {
+                loggedFrameGenMsrWorldOnly = true;
+                ModernOPT.LOG.info("[ModernOPT] frame generation uses the world-only path "
+                        + "with MSR2 + Iris so the HUD and hand stay native");
+            }
+        }
         cachedMsrVarianceScale = ModernOptSettings.msr2VarianceScale();
         cachedMsrEdgeAware = ModernOptSettings.msr2EdgeAware();
         cachedMsrSharpness = ModernOptSettings.msr2Sharpness();
@@ -1253,13 +1251,12 @@ public final class RenderPipeline {
     }
 
     /**
-     * True when this frame has the ingredients frame generation needs: a separate
-     * off-screen world target, a single-sampled depth buffer and the world-only
-     * presentation path. Whole-window is intentionally excluded because its HUD is
-     * rendered at the internal world resolution.
+     * True when this frame has the ingredients frame generation needs: an
+     * off-screen world target and a single-sampled depth buffer. Both the
+     * world-only and whole-window presentation paths are supported.
      */
     public static boolean frameGenEligible() {
-        if (!worldActive || wholeWindowActive || frameWorldTarget == null) {
+        if (!worldActive || frameWorldTarget == null) {
             return false;
         }
         return fastWorldActive || scaled == null || !scaled.isMultisampled();
@@ -1793,6 +1790,14 @@ public final class RenderPipeline {
         msrActiveThisFrame = temporal;
 
         if (wholeWindowActive) {
+            // Capture the clean world before the hand and HUD are drawn. Frame
+            // generation uses the small whole-window targets, so it keeps the fast
+            // scaled presentation path instead of forcing a native world-only frame.
+            if (cachedFrameGenEnabled) {
+                net.cr512.modernopt.framegen.FrameGenPipeline.captureWorld(
+                        world, world, frameGenMotionTexture,
+                        frameGenMotionWidth, frameGenMotionHeight);
+            }
             // The whole frame (world + hand + HUD) is still being drawn into the small main
             // target. Reconstruction is deferred to endWholeWindowFrame(), after the HUD has
             // been submitted, so the selected upscaler sees the complete frame instead of being

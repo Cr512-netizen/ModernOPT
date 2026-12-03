@@ -202,10 +202,14 @@ The real frame itself is always presented. The generated frames add latency beca
 real frame waits for them; this is the usual interpolation trade-off, not a zero-latency
 reprojection.
 
-Frame generation uses the **world-only** presentation path. Whole-window scaling puts the HUD at
-the internal world resolution, so enabling frame generation temporarily overrides whole-window
-without writing the setting back to disk. It works at 100 % scale too: ModernOPT keeps an
-off-screen world target when generation is enabled.
+Frame generation follows the active presentation path. With whole-window on (the default), it keeps
+the scaled main target: generated frames are reconstructed at the internal world resolution and the
+HUD and hand are composited from the current real frame at the same scale, so they stay stable
+without forcing a native-resolution target. With whole-window off, generated frames use the native
+world-only target and the HUD/hand stay native; that path is more expensive below 100 % scale.
+It works at 100 % scale too: ModernOPT keeps an off-screen world target when generation is enabled.
+MSR2 with an Iris pack keeps the world-only path because its HUD is rendered into a separate
+temporal UI layer; FSR 1, MSR, Bilinear, Nearest and Soft use the faster whole-window path.
 
 Limitations are deliberate and documented:
 
@@ -213,8 +217,11 @@ Limitations are deliberate and documented:
   animated water fall back to the current frame,
 * generated frames add GPU and presentation cost; the feature cannot repair a low base frame
   rate, and below 40 FPS it is disabled,
-* 2x is the quality sweet spot. 3x/4x are intended for a high-refresh display and a base frame
-  rate that is already close to the refresh rate,
+* generation needs a full extra frame of refresh headroom. At 138 real FPS on a 144 Hz display
+  there is only ~4 % headroom, so the mod stays at 138 instead of adding irregular one-off frames.
+  Lower the base frame rate or use a higher-refresh display if you want a full 2x,
+* 2x is the quality sweet spot. 3x/4x need a high-refresh display and a base rate at or below
+  refresh/3 or refresh/4; they cannot push the presented rate above the monitor,
 * the benchmark log now reports both the game frame rate (`avgFps`) and the presented frame rate
   (`displayedFps`), because generated frames do not increase Minecraft's own game FPS counter.
 

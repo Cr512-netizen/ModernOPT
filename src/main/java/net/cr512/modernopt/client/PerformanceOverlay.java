@@ -76,13 +76,20 @@ public final class PerformanceOverlay {
                 .append("%) i=")
                 .append(shadows.interval());
         if (ModernOptSettings.frameGenEnabled()) {
-            builder.append(" | FG ")
-                    .append(net.cr512.modernopt.framegen.FrameGenPipeline.effectiveMultiplierLastPresent())
-                    .append('x');
+            double multiplier =
+                    net.cr512.modernopt.framegen.FrameGenPipeline.effectiveMultiplierAverage();
+            builder.append(" | FG ");
+            if (multiplier < 1.01D) {
+                builder.append("idle (no refresh headroom)");
+            } else {
+                builder.append(String.format(java.util.Locale.ROOT, "%.1f", multiplier)).append('x');
+            }
             if (ModernOptSettings.frameGenDebugOverlay()) {
                 builder.append(" (")
                         .append(net.cr512.modernopt.framegen.FrameGenPipeline.generatedFramesLastPresent())
-                        .append(" gen, ")
+                        .append(" gen, real ")
+                        .append(Math.round(net.cr512.modernopt.framegen.FrameGenPipeline.realFps()))
+                        .append(", ")
                         .append(String.format(java.util.Locale.ROOT, "%.1f", 
                                 net.cr512.modernopt.framegen.FrameGenPipeline.generatedCostMs()))
                         .append(" ms present)");

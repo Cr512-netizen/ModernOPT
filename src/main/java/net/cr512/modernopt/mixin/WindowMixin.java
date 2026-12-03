@@ -37,8 +37,9 @@ public abstract class WindowMixin {
 
     /**
      * Presents frame-generated or whole-window frames just before the back buffer
-     * is swapped. Frame generation draws the real frame itself after the generated
-     * ones, so the vanilla swap still presents the real image last.
+     * is swapped. World-only frame generation draws the real frame itself after the
+     * generated ones; whole-window frame generation leaves the real frame to the
+     * regular whole-window presentation pass below.
      */
     @Inject(method = "updateDisplay()V", at = @At("HEAD"))
     private void modernopt$presentWholeWindow(CallbackInfo callbackInfo) {

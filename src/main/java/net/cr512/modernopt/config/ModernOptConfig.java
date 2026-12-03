@@ -170,8 +170,10 @@ public final class ModernOptConfig {
                         "frames are reconstructed from the previous and current colour, depth and",
                         "motion vectors. The HUD and the first-person hand are composited as separate",
                         "native-resolution layers, so they never warp.",
-                        "Frame generation uses the classic world-only presentation: enabling it turns",
-                        "whole-window off, because the native UI layer needs the real window size.",
+                        "Frame generation follows the active presentation path. Whole-window keeps",
+                        "the scaled main target and rebuilds generated frames at the internal world",
+                        "resolution; the HUD and hand stay stable at that scale. Turning whole-window",
+                        "off uses the native world-only path for a native HUD and hand, at extra cost.",
                         "Requires an off-screen world target (render scale below 100% or FXAA/MSAA).")
                 .define("enabled", false);
         FRAMEGEN_MULTIPLIER = b.comment(
