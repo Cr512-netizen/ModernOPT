@@ -187,6 +187,7 @@ public final class RenderPipeline {
     private static TextureTarget wholeWindowOutput;
     private static boolean loggedWholeWindowFallback;
     private static boolean loggedSmaaFailure;
+    private static boolean loggedSmaaDepth;
     private static boolean loggedWholeWindowMsr2;
 
     // MSR2 cached settings
@@ -1838,6 +1839,12 @@ public final class RenderPipeline {
         }
         boolean depthValid = depthTexture != 0
                 && !(depthSource instanceof ScaledRenderTarget scaled && scaled.activeSamples() > 1);
+        if (!loggedSmaaDepth && Boolean.getBoolean("modernopt.bench")) {
+            loggedSmaaDepth = true;
+            ModernOPT.LOG.info("[BENCH][SMAA] depth={} size={}x{} valid={} sourceSamples={}",
+                    depthTexture, depthWidth, depthHeight, depthValid,
+                    depthSource instanceof ScaledRenderTarget scaled ? scaled.activeSamples() : 1);
+        }
         float depthThreshold = (float) ModernOptSettings.msr2DepthThreshold();
 
         smaaColorTarget = ensureSmaaTarget(smaaColorTarget, width, height);
