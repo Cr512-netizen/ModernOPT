@@ -54,10 +54,6 @@ historical tables in DOCS.md were collected one scale per process for this reaso
 Add `-PbenchNoShots` to skip the per-state screenshots when only frame-time numbers are needed;
 this avoids the PNG readback/encode on the state boundary and keeps a multi-state run cleaner.
 
-`-PbenchRgba16History` is a bench-only A/B switch for MSR2: it allocates the old RGBA16F colour
-history and patches the compute image layout instead of using the default R11G11B10F history. Use
-a fresh process per format and keep the same warmup/sample window for a valid comparison.
-
 The harness focuses the fullscreen window and disables vsync/frame limiting before sampling. If
 Windows refuses the focus request, click the window once; sampling is paused while it is inactive so
 OS-capped background frames cannot enter the results. Chunk streaming must be stable for 40 ticks

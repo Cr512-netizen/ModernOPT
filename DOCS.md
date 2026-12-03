@@ -16,7 +16,7 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | Option | Values | What it does |
 | --- | --- | --- |
 | Render scale | 25 - 100 % | Internal world resolution. 75 % means roughly 56 % of the pixels. |
-| Upscaler | `Bilinear`, `Nearest`, `FSR 1`, `MSR2` | Filter used to present the internal image. Bilinear and Nearest always use their own kernel. `MSR2` is the temporal upscaler, built on camera reconstruction plus per-entity motion vectors, with an output-resolution R11G11B10F history and a Lanczos-2 base (EASU when the shared toggle is off). |
+| Upscaler | `Bilinear`, `Nearest`, `FSR 1`, `MSR2` | Filter used to present the internal image. Bilinear and Nearest always use their own kernel. `MSR2` is the temporal upscaler, built on camera reconstruction plus per-entity motion vectors, with an output-resolution RGBA16F history and a Lanczos-2 base (EASU when the shared toggle is off). |
 | Lanczos reconstruction | On / Off | Replaces EASU with Lanczos-2 for FSR 1. MSR2 uses Lanczos-2 when this is on (the default) and EASU when it is off. Bilinear and Nearest keep their own kernel. `Lanczos-3` switches the wider kernel. |
 | Entity motion vectors | On / Off | Per-entity screen-space vectors for MSR2. Moving mobs are reprojected with their own motion instead of relying only on the reactive mask. Disable for an A/B against camera-only reprojection. |
 | FSR sharpness | 0 - 100 % | RCAS strength applied after the FSR 1 EASU upscale. |
@@ -73,14 +73,10 @@ internal size. At the end of the frame MSR2 upscales the world to native resolut
 composited over it. Without a pack, whole-window uses the simpler whole-frame spatial path.
 
 Key properties:
-- History is **R11G11B10F colour + R16_UINT depth**, allocated at the **output resolution**. The
+- History is **RGBA16F colour + R16_UINT depth**, allocated at the **output resolution**. The
   temporal pass therefore keeps the detail it accumulates instead of throwing it away before the
-  final upscale. At 1080p the colour pair is about 16 MiB and the depth pair about 8 MiB, so the
-  ping-pong history costs roughly 24 MiB (down from about 40 MiB with RGBA16F colour).
-- The colour history is 32 bits per pixel with no alpha and half the bandwidth of RGBA16F, but it
-  has fewer mantissa bits (6/6/5 versus 10 per channel), so very smooth gradients can band slightly
-  more in the accumulated image. The bandwidth saving is the reason for the trade; the depth
-  history stays R16_UINT either way.
+  final upscale. At 1080p the colour pair is about 32 MiB and the depth pair about 8 MiB, so the
+  ping-pong history costs roughly 40 MiB.
 - The temporal pass runs as a compute shader on GL 4.3+ and dispatches one thread per output
   pixel; the final pass is RCAS, or a plain copy when sharpening is off.
 - The temporal path runs when the upscale factor is above 1.11x (below about 90 % scale). At

@@ -610,11 +610,11 @@ public final class RenderPipeline {
         }
 
         // Initialize MSR2 history targets if needed. The colour/depth history lives at the
-        // output resolution (R11G11B10F + R16UI), so the temporal pass does not throw away the
+        // output resolution (RGBA16F + R16UI), so the temporal pass does not throw away the
         // detail it just accumulated when the spatial pass upsamples.
         if (cachedMsrEnabled) {
             // Without compute MSR2 takes the spatial fallback; allocating output-resolution
-            // history targets there wastes ~24 MiB and can disturb later target allocation.
+            // history targets there wastes ~40 MiB and can disturb later target allocation.
             if (computeAvailable && msrComputeProgram != null) {
                 ensureMSR2HistoryTargets(outputWidth, outputHeight);
             }
@@ -2835,9 +2835,7 @@ public final class RenderPipeline {
         msr2History = MSR2HistoryTarget.create(width, height);
         msrHistoryValid = false;
         msrFrameIndex = 0;
-        ModernOPT.LOG.info("[ModernOPT] allocated MSR2 history targets at {}x{} ({})", width, height,
-                MSR2HistoryTarget.COLOR_FORMAT == GL30C.GL_RGBA16F
-                        ? "RGBA16F" : "R11G11B10F");
+        ModernOPT.LOG.info("[ModernOPT] allocated MSR2 history targets at {}x{}", width, height);
     }
 
     /** EASU-reconstructed current frame at output resolution, used when MSR2 Lanczos is off. */

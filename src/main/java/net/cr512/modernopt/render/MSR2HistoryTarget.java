@@ -15,18 +15,15 @@ import java.nio.IntBuffer;
  * MSR2 history target.
  *
  * <ul>
- *   <li>Colour: R11G11B10F (32 bits/pixel, no alpha). Half the bandwidth of RGBA16F, but red and
- *       green keep only 6 mantissa bits and blue 5, so very smooth gradients can band slightly
- *       more than they would in a 16-bit float history. That is the accepted trade-off for the
- *       bandwidth saving; alpha was never used.</li>
+ *   <li>Colour: RGBA16F (64 bits/pixel). Alpha is unused; the extra precision is for temporal
+ *       accumulation, where R11G11B10F banded after a few frames.</li>
  *   <li>Depth: R16_UINT (16 bits/pixel), packed linear depth.</li>
  * </ul>
  *
- * <p>At 1080p each history set is about 12 MiB (8 MiB colour + 4 MiB depth), and the ping-pong
- * pair is about 24 MiB (down from 40 MiB with an RGBA16F colour attachment). The target is
- * allocated at the output resolution: the temporal pass dispatches one thread per output pixel,
- * so the history keeps the detail that a source-resolution history threw away before the spatial
- * upscale.</p>
+ * <p>At 1080p each history set is about 20 MiB (16 MiB colour + 4 MiB depth), and the ping-pong
+ * pair is about 40 MiB. The target is allocated at the output resolution: the temporal pass
+ * dispatches one thread per output pixel, so the history keeps the detail that a
+ * source-resolution history threw away before the spatial upscale.</p>
  *
  * <p>Ping-pong strategy eliminates read-after-write hazards:
  * Frame N: read from A, write to B
@@ -45,16 +42,8 @@ public final class MSR2HistoryTarget {
      * Internal format of the colour history. Shared by the texture allocation, both image
      * bindings in {@link RenderPipeline} and the {@code layout(...)} qualifier in
      * {@code msr_temporal.comp}; changing one without the others makes the compute pass fail.
-     * R11G11B10F is 32 bits/pixel with no alpha - half the bandwidth of RGBA16F, at the cost
-     * of fewer mantissa bits (6/6/5) and possible banding in smooth gradients.
      */
-    /** Bench-only A/B switch: allocate the old RGBA16F history instead of R11G11B10F. */
-    private static final boolean RGBA16_HISTORY =
-            Boolean.getBoolean("modernopt.bench.rgba16History");
-    public static final int COLOR_FORMAT = RGBA16_HISTORY
-            ? GL30C.GL_RGBA16F : GL30C.GL_R11F_G11F_B10F;
-    public static final int COLOR_EXTERNAL_FORMAT = RGBA16_HISTORY
-            ? GL11C.GL_RGBA : GL11C.GL_RGB;
+    public static final int COLOR_FORMAT = GL30C.GL_RGBA16F;
 
     private int width;
     private int height;
@@ -83,7 +72,7 @@ public final class MSR2HistoryTarget {
 
         RenderSystem.assertOnRenderThreadOrInit();
 
-        // Create ping-pong FBOs with R11G11B10F color + R16_UINT depth
+        // Create ping-pong FBOs with RGBA16F color + R16_UINT depth
         for (int i = 0; i < 2; i++) {
             int fbo = GL30C.glGenFramebuffers();
             int colorTex = createColorTexture();
@@ -125,11 +114,9 @@ public final class MSR2HistoryTarget {
         GlStateManager._texParameter(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
         GlStateManager._texParameter(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
         GlStateManager._texParameter(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
-        // R11G11B10F: 32 bits per pixel, no alpha. RGB + HALF_FLOAT is the required
-        // format/type pair for this internal format; null data leaves the contents undefined
-        // until the temporal pass writes the first frame.
+        // RGBA16F: 64 bits per pixel for temporal accumulation.
         GL30C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, COLOR_FORMAT, width, height, 0,
-                COLOR_EXTERNAL_FORMAT, GL30C.GL_HALF_FLOAT, (IntBuffer) null);
+                GL11C.GL_RGBA, GL30C.GL_HALF_FLOAT, (IntBuffer) null);
         return tex;
     }
 

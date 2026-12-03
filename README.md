@@ -63,14 +63,15 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.10** - MSR2's temporal history now uses R11G11B10F instead of RGBA16F: 32 bits per pixel,
-no alpha and half the colour bandwidth, at the cost of slightly fewer mantissa bits in very smooth
-gradients. Added SMAA with depth-aware edge detection: a compact three-pass morphological filter
-that takes precedence over FXAA, works at 100 % scale and applies after FSR 1, Bilinear, Nearest
-and MSR2. The 0.9.9 DRS/SoftScale/legacy-MSR removal and benchmark rework remain.
+**0.9.11** - rolled the MSR2 history back to RGBA16F. A long A/B against R11G11B10F showed no
+reproducible FPS gain at 50 % or 75 % (111 vs 111 FPS and ~136.5 vs ~136.4 FPS), so the format
+trade-off was not worth the extra banding risk. SMAA remains: a compact three-pass morphological
+filter with depth-aware edge detection that takes precedence over FXAA, works at 100 % scale and
+applies after FSR 1, Bilinear, Nearest and MSR2. The 0.9.9 DRS/SoftScale/legacy-MSR removal and
+benchmark rework remain.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.10).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.11).
 
 ## License
 

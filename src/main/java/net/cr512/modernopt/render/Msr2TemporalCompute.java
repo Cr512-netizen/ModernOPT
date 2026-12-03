@@ -48,11 +48,6 @@ public final class Msr2TemporalCompute {
         try (InputStream input = resource.open()) {
             source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
         }
-        if (Boolean.getBoolean("modernopt.bench.rgba16History")) {
-            // Bench-only A/B: the history texture is RGBA16F instead of R11G11B10F.
-            source = source.replace("layout(r11f_g11f_b10f, binding = 0)",
-                    "layout(rgba16f, binding = 0)");
-        }
         return compile(source);
     }
 
