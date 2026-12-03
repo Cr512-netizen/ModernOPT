@@ -26,6 +26,8 @@ rendering.
 - **Particle render distance** (8-256 blocks, default 64): distant particles are skipped before
   their vertices are built, which cuts the particle pass cost in busy scenes without changing
   server-side spawning or simulation.
+- **Light update interval** (1-8 frames, default 2): batches the client light engine's queued
+  block/sky light work, like the shadow scheduler batches shadow draws. 1 restores vanilla.
 
 ## Install
 
@@ -43,6 +45,8 @@ Shader packs and the optional video-settings integration are supported but not r
 - **MSR2 jitter:** disable TAA in the shader pack, then use **Quality 67 % jitter (TAA off)**.
 - **Native HUD:** turn **Whole-window** off and keep **HUD resolution** at 100 %.
 - **Shadows:** enable **Dynamic shadow skip** and set the target between 30 and 144 updates/s.
+- **Light:** keep **Light update interval** at 2 for less per-frame light work; use 1 if block
+  light changes must appear on the very next frame.
 - **Particles:** lower **Particle render distance** on the Upscaling tab if a busy scene is
   particle-bound. 64 blocks is a good default; 32 is noticeably cheaper.
 - **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
@@ -63,16 +67,12 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.5** - frame-generation presentation fixes. Frame generation no longer forces the slower
-world-only path for FSR 1, MSR and Bilinear, so at 75 % scale it keeps the whole-window path
-instead of dropping from ~139 to ~89 real FPS. Whole-window frame generation captures the clean
-world at the internal resolution and composites the current HUD/hand at that scale; native UI is
-still available by turning whole-window off. MSR2 + Iris keeps the world-only path because its
-split HUD layer needs it. A level-change reset that cleared the frame-generation history every
-frame in whole-window mode was fixed, and displayed-FPS reporting now detects the monitor under
-the window. Generation still requires a full extra frame of refresh headroom, so at ~139 FPS on a
-144 Hz display it stays idle rather than adding irregular stutter frames. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.5).
+**0.9.6** - light update interval. A new `lighting.updateInterval` setting (1-8 frames, default 2)
+and a **Light update interval** slider batch the client light engine's queued block/sky light
+work, like the shadow scheduler batches shadow draws. 1 keeps vanilla every-frame updates; higher
+values delay new light by a few frames but touch the engine less often. The 0.9.5 frame-generation
+presentation fixes, 0.9.4 particle distance and generated-FPS reporting are included. See the
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.6).
 
 ## License
 

@@ -42,6 +42,9 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.BooleanValue FRAMEGEN_DEBUG_OVERLAY;
     public static final ModConfigSpec.BooleanValue FRAMEGEN_REPORT_FPS;
 
+    // Client lighting
+    public static final ModConfigSpec.IntValue LIGHT_UPDATE_INTERVAL;
+
     // Particles
     public static final ModConfigSpec.IntValue PARTICLE_RENDER_DISTANCE;
 
@@ -133,6 +136,16 @@ public final class ModernOptConfig {
                         "A 0.25 step is adopted only when the current rate is more than 12% off target,",
                         "so small FPS noise does not flap the cadence.")
                 .defineInRange("targetUpdates", 60, 30, 144);
+        b.pop();
+
+        b.comment("Client light engine.").push("lighting");
+        LIGHT_UPDATE_INTERVAL = b.comment(
+                        "Poll and run the client light engine every N frames.",
+                        "1 updates every frame (vanilla). 2-8 batches queued block-light and",
+                        "sky-light work; new light can appear a few frames later, but large block",
+                        "changes touch the light engine less often. This is not the 16x16 lightmap",
+                        "texture, which vanilla already rebuilds at about 20 Hz.")
+                .defineInRange("updateInterval", 2, 1, 8);
         b.pop();
 
         b.comment("Particle rendering.").push("particles");

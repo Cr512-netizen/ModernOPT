@@ -539,6 +539,21 @@ itself with a single warning.
 The full profile line reports both the drawn-frame cost and the amortized value, and the overlay
 shows `shadows held N/M (%) i=N`. With interval 1 the pass is still timed and counted as drawn.
 
+### Light update interval
+
+`lighting.updateInterval` (1-8, default 2) and the **Light update interval** slider batch the
+client light engine's queued work. Vanilla calls `ClientLevel#pollLightUpdates` and
+`LevelLightEngine#runLightUpdates` on every world frame; ModernOPT runs both on one frame out of
+every N. This does not reduce the total light work, but it touches the light engine less often and
+keeps large block changes from spreading that work across every frame. The queue is drained on the
+next due frame, so newly placed or broken blocks can keep their old light for up to N frames.
+
+The 16x16 lightmap texture is a separate path: vanilla already rebuilds it only when the light
+state is dirty, at about 20 Hz, so this setting does not touch it. The light engine controls
+block/sky light propagation and the resulting chunk lighting. Set the interval to 1 to restore
+vanilla every-frame updates. Very large changes (explosions, mass fill/clear) can still produce a
+larger batch on the due frame; raise the interval only if that trade-off is acceptable.
+
 ### Particle render distance
 
 `particles.renderDistance` (8-256 blocks, default 64) and the **Particle render distance** slider

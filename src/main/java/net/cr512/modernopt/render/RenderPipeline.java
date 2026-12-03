@@ -572,6 +572,7 @@ public final class RenderPipeline {
         if (minecraft.level != lastLevel) {
             lastLevel = minecraft.level;
             net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
+            LightUpdateScheduler.reset();
             resetHistory();
             resetMsr2History();
             lastUpscaler = null;
