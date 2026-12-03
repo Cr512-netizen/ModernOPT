@@ -8,8 +8,6 @@
     "EntityRenderDispatcherMixin",
     "GameRendererMixin",
     "LevelRendererTimingMixin",
-    "LightTextureMixin",
-    "LightUpdateMixin",
     "GlStateManagerMixin",
     "MinecraftAccessor",
     "MinecraftMixin",
