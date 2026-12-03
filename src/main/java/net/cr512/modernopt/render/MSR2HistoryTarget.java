@@ -48,7 +48,13 @@ public final class MSR2HistoryTarget {
      * R11G11B10F is 32 bits/pixel with no alpha - half the bandwidth of RGBA16F, at the cost
      * of fewer mantissa bits (6/6/5) and possible banding in smooth gradients.
      */
-    public static final int COLOR_FORMAT = GL30C.GL_R11F_G11F_B10F;
+    /** Bench-only A/B switch: allocate the old RGBA16F history instead of R11G11B10F. */
+    private static final boolean RGBA16_HISTORY =
+            Boolean.getBoolean("modernopt.bench.rgba16History");
+    public static final int COLOR_FORMAT = RGBA16_HISTORY
+            ? GL30C.GL_RGBA16F : GL30C.GL_R11F_G11F_B10F;
+    public static final int COLOR_EXTERNAL_FORMAT = RGBA16_HISTORY
+            ? GL11C.GL_RGBA : GL11C.GL_RGB;
 
     private int width;
     private int height;
@@ -123,7 +129,7 @@ public final class MSR2HistoryTarget {
         // format/type pair for this internal format; null data leaves the contents undefined
         // until the temporal pass writes the first frame.
         GL30C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, COLOR_FORMAT, width, height, 0,
-                GL11C.GL_RGB, GL30C.GL_HALF_FLOAT, (IntBuffer) null);
+                COLOR_EXTERNAL_FORMAT, GL30C.GL_HALF_FLOAT, (IntBuffer) null);
         return tex;
     }
 

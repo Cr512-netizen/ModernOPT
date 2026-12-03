@@ -2828,7 +2828,9 @@ public final class RenderPipeline {
         msr2History = MSR2HistoryTarget.create(width, height);
         msrHistoryValid = false;
         msrFrameIndex = 0;
-        ModernOPT.LOG.info("[ModernOPT] allocated MSR2 history targets at {}x{}", width, height);
+        ModernOPT.LOG.info("[ModernOPT] allocated MSR2 history targets at {}x{} ({})", width, height,
+                MSR2HistoryTarget.COLOR_FORMAT == GL30C.GL_RGBA16F
+                        ? "RGBA16F" : "R11G11B10F");
     }
 
     /** EASU-reconstructed current frame at output resolution, used when MSR2 Lanczos is off. */

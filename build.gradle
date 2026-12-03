@@ -102,6 +102,7 @@ neoForge {
                     || project.hasProperty('benchProfile')
                     || project.hasProperty('benchKeepPosition')
                     || project.hasProperty('benchNoShots')
+                    || project.hasProperty('benchRgba16History')
             if (benchRequested) {
             systemProperty 'modernopt.bench', 'true'
             if (project.hasProperty('benchStates')) {
@@ -133,6 +134,9 @@ neoForge {
             }
             if (project.hasProperty('benchNoShots')) {
                 systemProperty 'modernopt.bench.noScreenshots', 'true'
+            }
+            if (project.hasProperty('benchRgba16History')) {
+                systemProperty 'modernopt.bench.rgba16History', 'true'
             }
             // GPU timestamps are a development aid but cost ~10-15% FPS on some drivers.
             // Measure frame rate without them by default; -PbenchProfile enables the stage
@@ -173,6 +177,9 @@ neoForge {
             }
             if (project.hasProperty('benchNoShots')) {
                 systemProperty 'modernopt.bench.noScreenshots', 'true'
+            }
+            if (project.hasProperty('benchRgba16History')) {
+                systemProperty 'modernopt.bench.rgba16History', 'true'
             }
             // GPU timestamps are a development aid but cost ~10-15% FPS on some drivers.
             // Measure frame rate without them by default; -PbenchProfile enables the stage
