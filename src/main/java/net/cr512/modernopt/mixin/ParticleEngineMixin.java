@@ -13,6 +13,8 @@ import net.minecraft.client.particle.ParticleEngine;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Culls distant particles before their vertex data is built.
@@ -25,6 +27,14 @@ import org.spongepowered.asm.mixin.injection.At;
  */
 @Mixin(ParticleEngine.class)
 public abstract class ParticleEngineMixin {
+
+    /** `!noanim` AA tests need a truly static scene: do not tick/advance particles. */
+    @Inject(method = "tick()V", at = @At("HEAD"), cancellable = true)
+    private void modernopt$freezeParticles(CallbackInfo callbackInfo) {
+        if (Boolean.getBoolean("modernopt.bench.noAnimation")) {
+            callbackInfo.cancel();
+        }
+    }
 
     @WrapOperation(
             method = "render*",

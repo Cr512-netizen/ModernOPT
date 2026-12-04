@@ -82,6 +82,9 @@ public final class SelfTest {
     private static int finishedTick;
     private static long lastFrameNanos;
     private static boolean skipNextFrameSample;
+    private static net.minecraft.client.CloudStatus savedCloudStatus;
+    /** Fixed Iris shader time for `!noanim`, so every state gets the same cloud/grass phase. */
+    private static final float NOANIM_IRIS_TIME = 60.0F;
     private static int lastLoadedChunks = -1;
     private static int stableChunkTicks;
     private static int inactiveTicks;
@@ -126,6 +129,32 @@ public final class SelfTest {
     public static void onFrameStart(RenderFrameEvent.Pre event) {
         if (ENABLED) {
             GpuProfiler.begin(GpuProfiler.FRAME);
+            if (Boolean.getBoolean("modernopt.bench.noAnimation")) {
+                freezeAnimationTime();
+            }
+        }
+    }
+
+    /**
+     * Freezes Iris' shader-pack time uniforms. `tick freeze` stops the level clock, but animated
+     * grass, water and clouds in the pack are driven by the real-time frame counter. Pin the
+     * counter to a fixed non-zero value (zero can make a pack render a night/startup frame) and
+     * move the timer start to now so the counter does not advance during the frame.
+     */
+    private static void freezeAnimationTime() {
+        try {
+            Class<?> system = Class.forName("net.irisshaders.iris.uniforms.SystemTimeUniforms");
+            Object timer = system.getField("TIMER").get(null);
+            Class<?> timerClass = timer.getClass();
+            java.lang.reflect.Field counterField = timerClass.getDeclaredField("frameTimeCounter");
+            counterField.setAccessible(true);
+            counterField.setFloat(timer, NOANIM_IRIS_TIME);
+            java.lang.reflect.Field lastStart = timerClass.getDeclaredField("lastStartTime");
+            lastStart.setAccessible(true);
+            // Iris calls Timer.beginFrame(Util.getNanos()), so the clock must match that source.
+            lastStart.set(timer, java.util.OptionalLong.of(net.minecraft.Util.getNanos()));
+        } catch (Throwable ignored) {
+            // Iris is optional, and newer versions may rename these internals.
         }
     }
 
@@ -133,6 +162,11 @@ public final class SelfTest {
     public static void onFrame(RenderFrameEvent.Post event) {
         if (!ENABLED) {
             return;
+        }
+        if (Boolean.getBoolean("modernopt.bench.noAnimation")) {
+            // Pin the visible shader time after the frame as well; some Iris versions advance
+            // the timer inside GameRenderer#render after RenderFrameEvent.Pre.
+            freezeAnimationTime();
         }
         GpuProfiler.end(GpuProfiler.FRAME);
         boolean screenshotTaken = false;
@@ -323,6 +357,7 @@ public final class SelfTest {
                     removeBenchMob(minecraft);
                     benchMob = false;
                 }
+                restoreNoAnimOptions(minecraft);
                 writeBenchReport(minecraft);
                 ModernOPT.LOG.info("[BENCH] complete, closing the game automatically");
             } else if (ticks - finishedTick >= 60) {
@@ -1310,6 +1345,25 @@ public final class SelfTest {
         swapFilterOnPair = name.contains("!swapfilter");
         swapLanczosOnPair = name.contains("!swaplanczos");
         swapMotionOnPair = name.contains("!swapmv");
+        boolean noAnimation = name.contains("!noanim");
+        System.setProperty("modernopt.bench.noAnimation", noAnimation ? "true" : "false");
+        Minecraft noAnimClient = Minecraft.getInstance();
+        if (noAnimation) {
+            // The FPS overlay digits change every frame and would dominate convergence/MAE even
+            // with every world animation frozen.
+            ModernOptConfig.SHOW_OVERLAY.set(false);
+            if (savedCloudStatus == null) {
+                savedCloudStatus = noAnimClient.options.cloudStatus().get();
+            }
+            noAnimClient.options.cloudStatus().set(net.minecraft.client.CloudStatus.OFF);
+            if (noAnimClient.player != null && noAnimClient.player.connection != null) {
+                noAnimClient.player.connection.sendCommand("tick freeze");
+                noAnimClient.player.connection.sendCommand("weather clear");
+                noAnimClient.player.connection.sendCommand("gamerule randomTickSpeed 0");
+            }
+        } else {
+            restoreNoAnimOptions(noAnimClient);
+        }
         // Audit-only state switches for combinations the normal preset cannot reach.
         if (name.contains("!ssaa")) {
             ModernOptConfig.SSAA.set(true);
@@ -1380,6 +1434,14 @@ public final class SelfTest {
             // Do not leak the test mob into the next state's screenshots.
             removeBenchMob(Minecraft.getInstance());
         }
+        // Every static AA state starts from the same pose, even if the mouse moved during the
+        // previous state. Pan/walk/up states keep their explicit camera handling.
+        Minecraft cameraClient = Minecraft.getInstance();
+        if (cameraClient.player != null && benchPanDegreesPerTick == 0.0F
+                && benchWalkBlocksPerTick == 0.0 && Float.isNaN(benchPitch)) {
+            cameraClient.player.setYRot(90.0F);
+            cameraClient.player.setXRot(0.0F);
+        }
         if (benchMob && Minecraft.getInstance().player != null
                 && Minecraft.getInstance().player.connection != null) {
             Minecraft.getInstance().player.connection.sendCommand("gamerule sendCommandFeedback false");
@@ -1401,6 +1463,14 @@ public final class SelfTest {
         // Every state starts with clean temporal history. Jitter phase, kernel and RCAS changes
         // between states must not carry the previous state's accumulated image into the next one.
         RenderPipeline.resetTemporalHistory();
+    }
+
+    /** Undo the client-option changes made by `!noanim` so they do not persist in options.txt. */
+    private static void restoreNoAnimOptions(Minecraft minecraft) {
+        if (savedCloudStatus != null) {
+            minecraft.options.cloudStatus().set(savedCloudStatus);
+            savedCloudStatus = null;
+        }
     }
 
     private static void configure(int percent, UpscalerType upscaler) {

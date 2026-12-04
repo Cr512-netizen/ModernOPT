@@ -48,11 +48,11 @@ void main() {
     float yAmount = abs(weightY);
     float total = xAmount + yAmount;
 
-    if (total > 0.5) {
-        float scale = 0.5 / total;
+    if (total > 0.35) {
+        float scale = 0.35 / total;
         xAmount *= scale;
         yAmount *= scale;
-        total = 0.5;
+        total = 0.35;
     }
 
     vec3 result = center * (1.0 - total);

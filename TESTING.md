@@ -83,6 +83,7 @@ State suffixes used by the harness:
 | `!hires` | Saves an extra 2x SSAA world screenshot (`bench-STATE-phase-hires.png`, pre-SMAA, no HUD) in addition to the normal native screenshot and QA metrics. Requires an SSAA-capable state and a larger internal target; if no larger target exists, a warning is logged and the extra screenshot is skipped. |
 | `!fxaa` | Audit switch: enables FXAA for the state. |
 | `!smaa` | Audit switch: enables SMAA (depth-aware edge detection) for the state; forces FXAA off. |
+| `!noanim` | Freezes the scene for AA/image tests: tick freeze, clear weather, disable vanilla clouds, stop particle ticking and pin Iris' frame-time counter to a fixed non-zero value so shader-pack grass/water/cloud animation cannot perturb screenshots. The FPS overlay is hidden. Use with `!smaa`, `!fxaa` or SSAA. |
 | `!nohist` | Audit switch: forces MSR2's history blend to zero and outputs the reconstructed current frame. Isolates spatial reconstruction from temporal history. |
 | `!nopacktaa` | Audit switch: tells MSR2 the shader pack has no TAA, so MSR2 supplies its own R2 jitter. `!packtaa` restores the default. |
 | `!fg2` / `!fg3` / `!fg4` | Enables frame generation for the state with the given multiplier. Without the suffix frame generation is off, so normal benchmark states stay comparable within the same run. |

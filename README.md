@@ -66,17 +66,15 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.12** - fixed SSAA: the 2x2 box filter now takes four half-source-texel taps instead of
-sampling a full texel away, and SSAA works with Iris packs instead of turning itself off. SSAA
-also forces single-sample rendering and bypasses MSR2 history cleanly. Added `!hires` benchmark
-captures: a normal native screenshot is still written for QA, plus a 2x SSAA world PNG. SMAA keeps
-the HUD out of the post filter in whole-window mode, its vertical edge direction is corrected,
-MSR2 only jitters when the temporal pass actually runs and no longer allocates unused history,
-HUD compositing uses premultiplied alpha, and frame generation uses nearest depth/motion sampling
-plus the motion coverage mask. The 0.9.11 RGBA16F history rollback remains.
+**0.9.13** - added `!noanim`, a deterministic AA/image test mode. It freezes the tick and Iris'
+shader time correctly (fixing a black-frame failure caused by using the wrong clock source),
+stops particle ticking, hides clouds and disables the changing FPS overlay, so SMAA/FXAA/SSAA
+screenshots can be compared without animated grass, water or clouds. Static AA states now also
+reset the camera pose every time. The SSAA box-filter, high-res
+`!hires` capture, SMAA HUD split and MSR2/FrameGen fixes from 0.9.12 remain.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.12).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.13).
 
 ## License
 
