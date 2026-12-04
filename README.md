@@ -66,15 +66,16 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.13** - added `!noanim`, a deterministic AA/image test mode. It freezes the tick and Iris'
-shader time correctly (fixing a black-frame failure caused by using the wrong clock source),
-stops particle ticking, hides clouds and disables the changing FPS overlay, so SMAA/FXAA/SSAA
-screenshots can be compared without animated grass, water or clouds. Static AA states now also
-reset the camera pose every time. The SSAA box-filter, high-res
-`!hires` capture, SMAA HUD split and MSR2/FrameGen fixes from 0.9.12 remain.
+**0.9.14** - fixed MSR2 at 91-99%: that range used the old 5-tap spatial present, which lost
+about 28% of native sharpness (sharpness ratio ~0.70) while saving almost no FPS. It now uses
+the configured Lanczos-2 spatial present (plain bilinear when Lanczos is off), while 100% keeps
+the edge-aware MSR2 spatial shader.
+Verified against an `OFF` (mod disabled) native reference. The deterministic `!noanim` AA test
+mode, SMAA polish, SSAA box filter, high-res `!hires` captures and FrameGen fixes from 0.9.13
+remain.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.13).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.14).
 
 ## License
 

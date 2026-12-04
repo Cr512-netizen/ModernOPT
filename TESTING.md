@@ -119,8 +119,10 @@ frame for hundreds of milliseconds and would otherwise dominate the 1% low.
 Every state's end screenshot (or `f60` for `!conv`) is analysed after the run. In whole-window
 mode (default) the screenshot is taken from the native-resolution upscaled output, not from the
 small intermediate frame. The default reference is the `BILINEAR-100!shadow2` screenshot from the
-same run, then `BILINEAR-100`, then `OFF-100`; `-PbenchReference=<png>` overrides it. Put the
-reference state first:
+same run, then `BILINEAR-100`, then `OFF-100`; `-PbenchReference=<png>` overrides it. For a true
+no-mod native reference, start with `OFF-100!noanim!shadow2` and pass its screenshot as
+`-PbenchReference` (or rely on the `OFF-100` fallback); `BILINEAR-100` is the mod's own 100%
+path, not the disabled mod. Put the reference state first:
 
 ```bash
 ./gradlew runBench -PbenchStates=BILINEAR-100!shadow2,BILINEAR-50!shadow2,\
