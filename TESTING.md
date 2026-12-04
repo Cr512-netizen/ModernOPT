@@ -45,6 +45,10 @@ synchronisation, plus the per-entity/per-layer CPU timers, cost a visible amount
 them for a throughput comparison would understate the renderer. Add `-PbenchProfile` to a separate
 run when the per-stage breakdown is needed; do not compare its absolute FPS with a throughput run.
 
+The harness pins the first state's render scale at process start. If a later state changes the
+scale, Iris/Complementary can be left in a slow terrain state (75->50 measured ~130 FPS instead
+of ~216), so run scale-changing states in separate processes for absolute FPS.
+
 For absolute throughput numbers, run one state per process (or repeat the state as the first state
 of a fresh run). A multi-state run is convenient for quality/A-B comparisons, but some drivers keep
 a different memory/clock state after an MSR2 target resize, so a later state in the same process can

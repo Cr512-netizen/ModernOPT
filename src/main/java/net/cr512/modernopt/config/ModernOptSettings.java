@@ -27,6 +27,7 @@ public final class ModernOptSettings {
     private static volatile boolean fp16World = false;
     private static volatile int hudScalePercent = 100;
     private static volatile boolean scaleWholeWindow;
+    private static boolean benchmarkInitialScaleApplied;
 
     // Frame generation
     private static volatile boolean frameGenEnabled = false;
@@ -61,6 +62,39 @@ public final class ModernOptSettings {
         overlay = ModernOptConfig.SHOW_OVERLAY.get();
         logFps = ModernOptConfig.LOG_FPS.get();
         renderScalePercent = ModernOptConfig.RENDER_SCALE_PERCENT.get();
+        // Benchmark-only: start the first state at its own render scale instead of the config
+        // default. Changing scale after world load can leave Iris/Complementary in a slow
+        // terrain state (75->50 measured ~130 FPS instead of ~216), so the benchmark must not
+        // take that path when measuring 50%. Later states still change scale; run those in
+        // separate processes when accurate FPS matters.
+        if (Boolean.getBoolean("modernopt.bench") && !benchmarkInitialScaleApplied) {
+            benchmarkInitialScaleApplied = true;
+            String initial = System.getProperty("modernopt.bench.initialScale");
+            if (initial == null) {
+                String states = System.getProperty("modernopt.bench.states");
+                if (states != null && !states.isBlank()) {
+                    String first = states.split(",")[0].trim();
+                    int dash = first.indexOf('-');
+                    if (dash >= 0) {
+                        int end = dash + 1;
+                        while (end < first.length() && Character.isDigit(first.charAt(end))) {
+                            end++;
+                        }
+                        if (end > dash + 1) {
+                            initial = first.substring(dash + 1, end);
+                        }
+                    }
+                }
+            }
+            if (initial != null) {
+                try {
+                    renderScalePercent = Math.max(25, Math.min(100,
+                            Integer.parseInt(initial.trim())));
+                } catch (NumberFormatException ignored) {
+                    // Keep the configured value.
+                }
+            }
+        }
         upscaler = ModernOptConfig.UPSCALER.get();
         fsrEasuSharpness = ModernOptConfig.FSR_EASU_SHARPNESS.get();
         fsrRcasSharpness = ModernOptConfig.FSR_RCAS_SHARPNESS.get();

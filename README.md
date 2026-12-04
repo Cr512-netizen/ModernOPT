@@ -66,16 +66,15 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.14** - fixed MSR2 at 91-99%: that range used the old 5-tap spatial present, which lost
-about 28% of native sharpness (sharpness ratio ~0.70) while saving almost no FPS. It now uses
-the configured Lanczos-2 spatial present (plain bilinear when Lanczos is off), while 100% keeps
-the edge-aware MSR2 spatial shader.
-Verified against an `OFF` (mod disabled) native reference. The deterministic `!noanim` AA test
-mode, SMAA polish, SSAA box filter, high-res `!hires` captures and FrameGen fixes from 0.9.13
-remain.
+**0.9.15** - fixed the benchmark's 50% vs 75% inversion. The harness now pins the first state's
+render scale at process start; previously a 50% state started from the configured 75% and the
+75->50 resize left Iris/Complementary in a slow terrain state (~130 FPS instead of ~216). With
+the fix MSR2-50 measures ~195 FPS vs ~148 at 75%, and BILINEAR-50 ~218 vs ~161 at 75%. Run
+scale-changing states in separate processes for absolute FPS. The 0.9.14 MSR2 91-99% Lanczos
+sharpness fix remains.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.14).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.15).
 
 ## License
 
