@@ -37,8 +37,7 @@ public abstract class GameRendererMixin {
     /** The menu blur post-chain is sized for a window-sized main target and breaks scaling. */
     @Inject(method = "processBlurEffect(F)V", at = @At("HEAD"), cancellable = true)
     private void modernopt$skipBlurWholeWindow(float partialTick, CallbackInfo callbackInfo) {
-        if (RenderPipeline.wholeWindowActive()
-                || net.cr512.modernopt.framegen.FrameGenPipeline.isActive()) {
+        if (RenderPipeline.wholeWindowActive()) {
             callbackInfo.cancel();
         }
     }

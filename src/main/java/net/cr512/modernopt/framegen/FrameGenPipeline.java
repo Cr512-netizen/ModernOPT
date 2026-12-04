@@ -739,8 +739,8 @@ public final class FrameGenPipeline {
             depth = new HalfFloatTarget(targetWidth, targetHeight);
             motion = new HalfFloatTarget(targetWidth, targetHeight);
             color.setFilterMode(GL11C.GL_LINEAR);
-            depth.setFilterMode(GL11C.GL_LINEAR);
-            motion.setFilterMode(GL11C.GL_LINEAR);
+            depth.setFilterMode(GL11C.GL_NEAREST);
+            motion.setFilterMode(GL11C.GL_NEAREST);
         }
 
         private boolean allocated() {

@@ -15,7 +15,6 @@ import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import net.cr512.modernopt.ModernOPT;
-import net.cr512.modernopt.config.ModernOptConfig;
 import net.cr512.modernopt.config.ModernOptSettings;
 import net.cr512.modernopt.config.UpscalerType;
 import net.cr512.modernopt.compat.IrisCompat;
@@ -105,7 +104,6 @@ public final class RenderPipeline {
 
     /** Temporal upscaling state. */
     private static boolean poseCaptured;
-    private static boolean loggedSsaaIris;
     private static boolean loggedProjectionGuard;
     private static Level lastLevel;
     private static UpscalerType lastUpscaler;
@@ -142,6 +140,8 @@ public final class RenderPipeline {
 
     // MSR2 state
     private static boolean msr2ThisFrame;
+    /** True only when this frame's MSR2 selection actually runs the temporal compute pass. */
+    private static boolean msr2JitterThisFrame;
     private static boolean msr2ActiveThisFrame;
     private static MSR2HistoryTarget msr2History;
     private static HalfFloatTarget msr2CurrentColor;
@@ -178,9 +178,16 @@ public final class RenderPipeline {
     private static boolean cachedScaleWholeWindow;
     private static boolean cachedFrameGenEnabled;
     private static boolean loggedFrameGenMsrWorldOnly;
+    private static boolean loggedFrameGenWorldOnly;
     private static boolean wholeWindowActive;
     /** True when whole-window uses the split world/UI path with full temporal upscaling. */
     private static boolean wholeWindowTemporalSplit;
+    /**
+     * True when whole-window renders the HUD into a separate layer instead of the world target.
+     * Covers the MSR2 temporal path and every SMAA-enabled spatial path, so the post filter never
+     * runs over the HUD.
+     */
+    private static boolean wholeWindowUiSplit;
     /** Small world target for the current whole-window frame; the UI layer is separate. */
     private static RenderTarget wholeWindowWorldTarget;
     /** Native-resolution output of the whole-window upscaler, presented at the end of the frame. */
@@ -325,6 +332,11 @@ public final class RenderPipeline {
             // 100 % path is an intentional passthrough.
             return "native";
         }
+        if (ModernOptSettings.ssaa()) {
+            // SSAA owns the reconstruction even when MSR2/FSR1 is selected; do not label the
+            // box downsample as the temporal upscaler.
+            return "SSAA";
+        }
         if (requested == UpscalerType.FSR1 || requested == UpscalerType.MSR2) {
             return withLanczos(requested.label());
         }
@@ -412,6 +424,7 @@ public final class RenderPipeline {
         net.cr512.modernopt.framegen.FrameGenPipeline.beginFrame();
         worldActive = false;
         msr2ThisFrame = false;
+        msr2JitterThisFrame = false;
         msr2ActiveThisFrame = false;
         poseCaptured = false;
         // Never let the window-size override leak from a frame that was skipped or aborted:
@@ -419,6 +432,7 @@ public final class RenderPipeline {
         windowScaled = false;
         wholeWindowActive = false;
         wholeWindowTemporalSplit = false;
+        wholeWindowUiSplit = false;
         wholeWindowWorldTarget = null;
         frameWorldTarget = null;
         // A previous frame may have been aborted between the field swap and its restore (screen
@@ -526,20 +540,11 @@ public final class RenderPipeline {
             resetHistory();
             resetMsr2History();
         }
-        if (cachedSsaa && iris) {
-            // The pack's post chain is built for one main-target size; a 2x target followed by a
-            // switch back leaves Iris with stale targets on 1.8.14. SSAA is therefore unavailable
-            // while a pack is active, like MSAA.
-            cachedSsaa = false;
-            ModernOptConfig.SSAA.set(false);
-            ModernOptSettings.refresh();
-            if (!loggedSsaaIris) {
-                loggedSsaaIris = true;
-                ModernOPT.LOG.info("[ModernOPT] SSAA is off while an Iris shader pack is active "
-                        + "(the pack owns the post chain)");
-            }
-        }
         int samples = cachedMsaaSamples;
+        if (cachedSsaa) {
+            // SSAA supersedes MSAA: the 2x target is already single sampled and downsampled.
+            samples = 1;
+        }
         if (samples > 1) {
             if (isFabulous(minecraft)) {
                 samples = 1;
@@ -560,7 +565,7 @@ public final class RenderPipeline {
                 cachedSsaa, RenderSystem.maxSupportedTextureSize());
 
         // MSR2's temporal pass needs a single-sampled depth buffer.
-        if (cachedMsrEnabled) {
+        if (cachedMsrEnabled && !cachedSsaa) {
             // Force a single sample for the MSR2 temporal pass.
             samples = 1;
             // At 100% render scale there is nothing to reconstruct: MSR2 must be a pure
@@ -611,14 +616,22 @@ public final class RenderPipeline {
 
         // Initialize MSR2 history targets if needed. The colour/depth history lives at the
         // output resolution (RGBA16F + R16UI), so the temporal pass does not throw away the
-        // detail it just accumulated when the spatial pass upsamples.
-        if (cachedMsrEnabled) {
-            // Without compute MSR2 takes the spatial fallback; allocating output-resolution
-            // history targets there wastes ~40 MiB and can disturb later target allocation.
-            if (computeAvailable && msrComputeProgram != null) {
+        // detail it just accumulated when the spatial pass upsamples. SSAA owns the
+        // reconstruction (box downsample), so it must not allocate or run MSR2.
+        // The temporal pass also needs compute and a real upscale factor; below ~1.11x (100 %
+        // with SMAA/FXAA, 90-99 %) reconstructMsr2() takes the spatial path, so the output-sized
+        // history pair would be allocated only to be ignored (and the jitter would never be
+        // removed). Gate both on the same predicate.
+        boolean msr2Temporal = cachedMsrEnabled && !cachedSsaa && computeAvailable
+                && msrComputeProgram != null
+                && (float) outputWidth > size[0] * 1.11F
+                && (float) outputHeight > size[1] * 1.11F;
+        if (cachedMsrEnabled && !cachedSsaa) {
+            if (msr2Temporal) {
                 ensureMSR2HistoryTargets(outputWidth, outputHeight);
             }
             msr2ThisFrame = true;
+            msr2JitterThisFrame = msr2Temporal;
         }
 
         scaled.setLinearFilter(requested != UpscalerType.NEAREST);
@@ -645,7 +658,7 @@ public final class RenderPipeline {
         worldActive = true;
         lastFrameScaled = true;
         motionFrameIndex++;
-        if (cachedMsrEnabled && ModernOptSettings.msr2MotionVectors()
+        if (cachedMsrEnabled && !cachedSsaa && ModernOptSettings.msr2MotionVectors()
                 && motionVectors != null && worldTarget != null) {
             motionVectors.beginFrame(motionFrameIndex, worldTarget.width, worldTarget.height);
         }
@@ -695,9 +708,24 @@ public final class RenderPipeline {
         cachedFsrRcasSharpness = ModernOptSettings.fsrRcasSharpness();
         cachedScaleWholeWindow = ModernOptSettings.scaleWholeWindow();
         cachedFrameGenEnabled = ModernOptSettings.frameGenEnabled();
+        cachedMsrEnabled = cachedUpscaler == UpscalerType.MSR2;
+        boolean frameGenNeedsWorldOnly = cachedSmaa
+                || cachedUpscaler == UpscalerType.FSR1
+                || cachedUpscaler == UpscalerType.NEAREST
+                || cachedMsrEnabled;
+        if (cachedFrameGenEnabled && cachedScaleWholeWindow && frameGenNeedsWorldOnly) {
+            // The whole-window path presents raw low-resolution frames, while the real frame uses
+            // the selected upscaler and/or SMAA. Use the world-only path so generated and real
+            // frames share the same reconstruction filter.
+            cachedScaleWholeWindow = false;
+            if (!loggedFrameGenWorldOnly) {
+                loggedFrameGenWorldOnly = true;
+                ModernOPT.LOG.info("[ModernOPT] frame generation uses the world-only path "
+                        + "with the selected upscaler/post filter so generated frames match");
+            }
+        }
 
         // MSR2
-        cachedMsrEnabled = cachedUpscaler == UpscalerType.MSR2;
         if (cachedFrameGenEnabled && cachedScaleWholeWindow && cachedMsrEnabled
                 && IrisCompat.isShaderPackInUse()) {
             // The split MSR2 UI layer has its own native HUD target. Frame
@@ -742,7 +770,7 @@ public final class RenderPipeline {
         net.cr512.modernopt.framegen.FrameGenPipeline.capturePose(camera, projection);
         RenderTarget source = wholeWindowActive
                 ? Minecraft.getInstance().getMainRenderTarget() : scaled;
-        if (!msr2ThisFrame || source == null) {
+        if (!msr2JitterThisFrame || source == null) {
             return projection;
         }
 
@@ -872,13 +900,14 @@ public final class RenderPipeline {
             return;
         }
         if (wholeWindowActive) {
-            if (!wholeWindowTemporalSplit) {
+            if (!wholeWindowUiSplit) {
                 // Old whole-frame path: the HUD is drawn into the world target and upscaled with
                 // it by the spatial chain.
                 return;
             }
-            // Split path: the world keeps its MSR2 history, the HUD/menus are rendered here with
-            // a transparent background and composited over the native world output at the end.
+            // Split path: the world keeps its temporal history (MSR2) or its pre-SMAA image, and
+            // the HUD/menus are rendered here with a transparent background and composited over
+            // the native world output after the post filter at the end of the frame.
             RenderTarget world = minecraft.getMainRenderTarget();
             if (world == null || world.width <= 0 || world.height <= 0) {
                 return;
@@ -948,7 +977,7 @@ public final class RenderPipeline {
         if (wholeWindowActive) {
             // Keep the split UI layer for endWholeWindowFrame(); the old whole-frame path draws
             // the HUD directly into the world target and has nothing to save here.
-            if (wholeWindowTemporalSplit && hudActive) {
+            if (wholeWindowUiSplit && hudActive) {
                 hudActive = false;
                 wholeWindowUiReady = hudTarget != null;
                 GpuProfiler.end(GpuProfiler.HUD);
@@ -967,7 +996,7 @@ public final class RenderPipeline {
         }
         main.bindWrite(true);
         GlStateManager._enableBlend();
-        GlStateManager._blendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA,
+        GlStateManager._blendFuncSeparate(GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA,
                 GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA);
         hud.blitToScreen(main.width, main.height, false);
         GlStateManager._disableBlend();
@@ -1998,7 +2027,10 @@ public final class RenderPipeline {
             loggedWholeWindowMsr2 = false;
             rememberUpscalerSettings(cachedUpscaler);
         }
-        wholeWindowTemporalSplit = cachedMsrEnabled && irisThisFrame;
+        wholeWindowTemporalSplit = cachedMsrEnabled && irisThisFrame && !cachedSsaa;
+        // SMAA must run on the world before the HUD is composited; keep the HUD in the same
+        // separate layer the MSR2+Iris path already uses.
+        wholeWindowUiSplit = wholeWindowTemporalSplit || cachedSmaa;
         if (irisThisFrame != lastIris) {
             lastIris = irisThisFrame;
             resetHistory();
@@ -2006,10 +2038,18 @@ public final class RenderPipeline {
             loggedWholeWindowMsr2 = false;
         }
         msr2ThisFrame = wholeWindowTemporalSplit;
+        // The split UI path selects MSR2, but the temporal compute only runs with a working
+        // compute program and a real >1.11x upscale. Otherwise reconstructMsr2() takes the
+        // spatial fallback and the R2 sub-pixel jitter would never be removed.
+        boolean msr2Temporal = wholeWindowTemporalSplit && computeAvailable
+                && msrComputeProgram != null
+                && (float) windowWidth > main.width * 1.11F
+                && (float) windowHeight > main.height * 1.11F;
+        msr2JitterThisFrame = msr2Temporal;
         msr2ActiveThisFrame = false;
         wholeWindowUiReady = false;
         if (wholeWindowTemporalSplit) {
-            if (computeAvailable && msrComputeProgram != null) {
+            if (msr2Temporal) {
                 ensureMSR2HistoryTargets(windowWidth, windowHeight);
             }
             motionFrameIndex++;
@@ -2051,6 +2091,7 @@ public final class RenderPipeline {
             main.setFilterMode(org.lwjgl.opengl.GL11C.GL_NEAREST);
         }
         wholeWindowActive = false;
+        wholeWindowUiSplit = false;
         windowScaled = false;
     }
 
@@ -2077,8 +2118,10 @@ public final class RenderPipeline {
                 && (main.width != windowWidth || main.height != windowHeight);
         if (!smallMain) {
             wholeWindowActive = false;
+            wholeWindowUiSplit = false;
             wholeWindowWorldTarget = null;
             msr2ThisFrame = false;
+            msr2JitterThisFrame = false;
             poseCaptured = false;
             msr2ActiveThisFrame = false;
             return;
@@ -2142,9 +2185,11 @@ public final class RenderPipeline {
         GpuProfiler.endCpuUpscale();
         GpuProfiler.end(GpuProfiler.UPSCALE);
         msr2ThisFrame = false;
+        msr2JitterThisFrame = false;
         poseCaptured = false;
         msr2ActiveThisFrame = false;
         wholeWindowUiReady = false;
+        wholeWindowUiSplit = false;
         wholeWindowWorldTarget = null;
         wholeWindowActive = false;
     }
@@ -2161,7 +2206,7 @@ public final class RenderPipeline {
         output.bindWrite(true);
         ShaderLibrary.beginPassState();
         GlStateManager._enableBlend();
-        GlStateManager._blendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA,
+        GlStateManager._blendFuncSeparate(GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA,
                 GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA);
         ShaderLibrary.drawBlit(shaders.blit, hudTarget.getColorTextureId(),
                 hudTarget.width, hudTarget.height, output.width, output.height);
@@ -2762,6 +2807,7 @@ public final class RenderPipeline {
             hudTarget = null;
         }
         wholeWindowUiReady = false;
+        wholeWindowUiSplit = false;
         if (shaders != null) {
             try {
                 shaders.close();
@@ -2782,6 +2828,7 @@ public final class RenderPipeline {
 
         // MSR2 cleanup
         msr2ThisFrame = false;
+        msr2JitterThisFrame = false;
         msr2ActiveThisFrame = false;
         msrShaderFailure = false;
         msrHistoryValid = false;
@@ -2862,17 +2909,8 @@ public final class RenderPipeline {
             reconstructSpatial(main, source);
             return;
         }
-        if (msr2History == null) {
-            throw new IllegalStateException("MSR2 history targets not allocated");
-        }
         int outWidth = main.width;
         int outHeight = main.height;
-        if (msr2History.getWidth() != outWidth || msr2History.getHeight() != outHeight) {
-            // A resize slipped through beginWorldFrame (Alt+Enter, F11, window drag): recreate
-            // before anything samples a stale ping-pong pair.
-            ensureMSR2HistoryTargets(outWidth, outHeight);
-        }
-
         int sourceWidth = source.width;
         int sourceHeight = source.height;
         int sourceTexture = source.getColorTextureId();
@@ -2883,9 +2921,11 @@ public final class RenderPipeline {
         // matrix (identity on the first frame) and the history is sampled at wrong UVs.
         // On the very first world frame the projection may not have been captured yet; that
         // must not kill the whole MSR2 pass (it used to throw and fall back to FSR 1 forever).
+        boolean projectionValid = true;
         currentProjection.invert(inverseProjection);
         if (!inverseProjection.isFinite()) {
             inverseProjection.identity();
+            projectionValid = false;
             msrHistoryValid = false;
         }
 
@@ -2903,8 +2943,10 @@ public final class RenderPipeline {
         // Below ~1.11x the temporal pass costs more than it saves: a plain sharpened blit is
         // both faster and artefact-free. The first frame still runs temporal to initialise the
         // history because this decision depends only on the current scale, not on history.
-        float upscale = (float) outWidth / (float) sourceWidth;
-        boolean temporalWorthIt = upscale > 1.11F;
+        // Match the allocation/jitter predicate exactly (both dimensions) so a frame that never
+        // received history targets can never fall into the temporal path.
+        boolean temporalWorthIt = (float) outWidth > sourceWidth * 1.11F
+                && (float) outHeight > sourceHeight * 1.11F;
         boolean useCompute = temporalWorthIt && computeAvailable
                 && msrComputeProgram != null;
         if (wholeWindowActive && temporalWorthIt && useCompute && !loggedWholeWindowMsr2) {
@@ -2914,12 +2956,38 @@ public final class RenderPipeline {
                     sourceWidth, sourceHeight, outWidth, outHeight,
                     irisThisFrame, ModernOptSettings.msr2MotionVectors());
         }
-        if (temporalWorthIt && !useCompute) {
-            // The output-resolution history path needs compute images and the motion-vector
-            // buffer. Keep the old spatial reconstruction as a safe fallback instead of
-            // feeding a source-resolution history into the output-resolution spatial pass.
-            reconstructSpatial(main, source);
+        if (!temporalWorthIt) {
+            // 100 % with SMAA/FXAA, 90-99 %, or any scale where the temporal pass is not worth
+            // it: use the spatial MSR2 present. History targets are deliberately not allocated
+            // for these frames, so this path must return before the history-null check.
+            ShaderLibrary.beginPassState();
+            try {
+                GlStateManager._colorMask(true, true, true, true);
+                main.bindWrite(true);
+                library.msrSpatial.setSampler("TemporalColor", sourceTexture);
+                library.msrSpatial.setSampler("DepthTexture", depthTexture);
+                setUniform2f(library.msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
+                setUniform1f(library.msrSpatial, "Sharpness", cachedMsrSharpness / 100.0F);
+                setUniform1f(library.msrSpatial, "EdgeAwareStrength", cachedMsrEdgeAware ? 1.0F : 0.0F);
+                setUniform1f(library.msrSpatial, "DepthEdgeThreshold", (float) cachedMsrDepthThreshold);
+                library.msrSpatial.apply();
+                drawFullscreenQuad();
+                library.msrSpatial.clear();
+            } finally {
+                ShaderLibrary.endPassState();
+                main.bindWrite(true);
+            }
             return;
+        }
+
+        // Temporal only from here on: the output-resolution history pair must exist.
+        if (msr2History == null) {
+            throw new IllegalStateException("MSR2 history targets not allocated");
+        }
+        if (msr2History.getWidth() != outWidth || msr2History.getHeight() != outHeight) {
+            // A resize slipped through beginWorldFrame (Alt+Enter, F11, window drag): recreate
+            // before anything samples a stale ping-pong pair.
+            ensureMSR2HistoryTargets(outWidth, outHeight);
         }
 
         boolean useLanczos = ModernOptSettings.msr2Lanczos() && library.hasLanczos();
@@ -3024,7 +3092,9 @@ public final class RenderPipeline {
         }
 
         if (temporalWorthIt) {
-            msrHistoryValid = true;
+            // A degenerate projection must not validate the history it just skipped. Keep the
+            // current frame as the first valid sample instead.
+            msrHistoryValid = projectionValid;
             msrFrameIndex++;
             // Save the current camera pose for the next frame's reprojection.
             previousProjection.set(currentProjection);

@@ -559,6 +559,32 @@ public final class SelfTest {
             } finally {
                 image.close();
             }
+            // !hires: additionally capture the larger internal SSAA world target. The normal
+            // screenshot above (and its QA metrics) is untouched; this is a separate PNG.
+            if (stateName.contains("!hires")) {
+                com.mojang.blaze3d.pipeline.RenderTarget scaled =
+                        net.cr512.modernopt.render.RenderPipeline.scaledTarget();
+                com.mojang.blaze3d.pipeline.RenderTarget mainTarget = minecraft.getMainRenderTarget();
+                if (scaled == null || mainTarget == null
+                        || (scaled.width <= mainTarget.width && scaled.height <= mainTarget.height)) {
+                    ModernOPT.LOG.warn("[BENCH] {} ({}) !hires: no larger internal SSAA target "
+                            + "(scaled={}, main={}); skipping extra screenshot",
+                            stateName, phase,
+                            scaled == null ? "none" : scaled.width + "x" + scaled.height,
+                            mainTarget == null ? "none" : mainTarget.width + "x" + mainTarget.height);
+                } else {
+                    com.mojang.blaze3d.platform.NativeImage hires =
+                            net.minecraft.client.Screenshot.takeScreenshot(scaled);
+                    try {
+                        String hiresName = "bench-" + stateName + "-" + phase + "-hires.png";
+                        hires.writeToFile(dir.resolve(hiresName));
+                        ModernOPT.LOG.info("[BENCH] saved {} ({}x{})", hiresName,
+                                hires.getWidth(), hires.getHeight());
+                    } finally {
+                        hires.close();
+                    }
+                }
+            }
         } catch (Throwable throwable) {
             ModernOPT.LOG.warn("[BENCH] benchmark screenshot failed: {}", throwable.toString());
         }
@@ -1286,6 +1312,11 @@ public final class SelfTest {
         swapMotionOnPair = name.contains("!swapmv");
         // Audit-only state switches for combinations the normal preset cannot reach.
         if (name.contains("!ssaa")) {
+            ModernOptConfig.SSAA.set(true);
+        }
+        // !hires renders SSAA 2x so the internal world target is larger than the main
+        // target; saveScreenshot() then writes an extra high-resolution capture from it.
+        if (name.contains("!hires")) {
             ModernOptConfig.SSAA.set(true);
         }
         if (name.contains("!fxaa")) {

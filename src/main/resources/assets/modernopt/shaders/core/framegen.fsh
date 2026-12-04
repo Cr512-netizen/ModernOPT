@@ -99,7 +99,8 @@ void main() {
 
     // Interpolation between the two real source frames.
     float t = clamp(Params.z, 0.0, 1.0);
-    vec2 motion = texture(Motion, uv).xy * Valid.x;
+    vec4 motionSample = texture(Motion, uv);
+    vec2 motion = motionSample.xy * Valid.x * step(0.5, motionSample.z);
     vec3 fallback = mix(texture(PrevColor, uv).rgb, texture(CurColor, uv).rgb, t);
     float scale = max(Params.w, 1.0);
 

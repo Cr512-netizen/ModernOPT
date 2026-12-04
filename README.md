@@ -26,6 +26,8 @@ rendering.
 - **Particle render distance** (8-256 blocks, default 64): distant particles are skipped before
   their vertices are built, which cuts the particle pass cost in busy scenes without changing
   server-side spawning or simulation.
+- **High-resolution benchmark captures** (`!hires`): save a 2x SSAA world PNG next to the normal
+  native screenshot and QA metrics.
 
 ## Install
 
@@ -47,9 +49,10 @@ Shader packs and the optional video-settings integration are supported but not r
   particle-bound. 64 blocks is a good default; 32 is noticeably cheaper.
 - **Frame generation:** use **Frame generation** on the Frame generation tab. 2x is the quality
   sweet spot; 3x/4x need a base frame rate closer to the monitor refresh rate. The HUD and hand
-  stay at the real-frame rate; whole-window keeps its fast scaled path (FSR 1/MSR2/Bilinear/Nearest;
-  MSR2 + Iris uses world-only for its split HUD layer), while turning it off gives a native
-  HUD/hand at extra cost. Generation is forced off below 40 real FPS and stays
+  stay at the real-frame rate; Bilinear keeps the fast whole-window path, while FSR 1, MSR2,
+  Nearest and SMAA use the world-only path so generated frames match the reconstruction filter.
+  Turning whole-window off gives a native HUD/hand at extra cost. Generation is forced off below
+  40 real FPS and stays
   off when the base rate is too close to the refresh for a full extra frame. Sodium Extra, F3
   and the ModernOPT overlay show the generated rate by default; turn off **Show generated FPS**
   to see the real game rate instead.
@@ -63,15 +66,17 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.11** - rolled the MSR2 history back to RGBA16F. A long A/B against R11G11B10F showed no
-reproducible FPS gain at 50 % or 75 % (111 vs 111 FPS and ~136.5 vs ~136.4 FPS), so the format
-trade-off was not worth the extra banding risk. SMAA remains: a compact three-pass morphological
-filter with depth-aware edge detection that takes precedence over FXAA, works at 100 % scale and
-applies after FSR 1, Bilinear, Nearest and MSR2. The 0.9.9 DRS/SoftScale/legacy-MSR removal and
-benchmark rework remain.
+**0.9.12** - fixed SSAA: the 2x2 box filter now takes four half-source-texel taps instead of
+sampling a full texel away, and SSAA works with Iris packs instead of turning itself off. SSAA
+also forces single-sample rendering and bypasses MSR2 history cleanly. Added `!hires` benchmark
+captures: a normal native screenshot is still written for QA, plus a 2x SSAA world PNG. SMAA keeps
+the HUD out of the post filter in whole-window mode, its vertical edge direction is corrected,
+MSR2 only jitters when the temporal pass actually runs and no longer allocates unused history,
+HUD compositing uses premultiplied alpha, and frame generation uses nearest depth/motion sampling
+plus the motion coverage mask. The 0.9.11 RGBA16F history rollback remains.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.11).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.12).
 
 ## License
 

@@ -79,7 +79,8 @@ State suffixes used by the harness:
 | `!nomv` | Disables MSR2's per-entity motion vectors for an A/B against camera-only reprojection. |
 | `!swapmv` | Toggles MSR2 motion vectors at pair frame 40 for a same-run A/B. |
 | `!msaaN` | Audit switch: requests MSAA 2/4/8/16. Ignored while a shader pack is active. |
-| `!ssaa` | Audit switch: requests SSAA. Ignored while a shader pack is active. |
+| `!ssaa` | Audit switch: requests SSAA (2x world target). Works with an Iris pack. |
+| `!hires` | Saves an extra 2x SSAA world screenshot (`bench-STATE-phase-hires.png`, pre-SMAA, no HUD) in addition to the normal native screenshot and QA metrics. Requires an SSAA-capable state and a larger internal target; if no larger target exists, a warning is logged and the extra screenshot is skipped. |
 | `!fxaa` | Audit switch: enables FXAA for the state. |
 | `!smaa` | Audit switch: enables SMAA (depth-aware edge detection) for the state; forces FXAA off. |
 | `!nohist` | Audit switch: forces MSR2's history blend to zero and outputs the reconstructed current frame. Isolates spatial reconstruction from temporal history. |

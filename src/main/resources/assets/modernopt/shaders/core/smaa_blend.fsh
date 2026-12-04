@@ -136,7 +136,7 @@ void main() {
         if (leftEnd && rightEnd) {
             float span = leftDistance + rightDistance + 1.0;
             float coverage = 0.5 * (1.0 - abs(leftDistance - rightDistance) / span);
-            weightY = sideH > 0.5 ? -coverage : coverage;
+            weightY = sideH > 0.5 ? coverage : -coverage;
         }
     }
 

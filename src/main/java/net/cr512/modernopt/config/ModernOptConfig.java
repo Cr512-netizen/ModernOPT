@@ -140,7 +140,7 @@ public final class ModernOptConfig {
                 .defineEnum("msaa", MsaaLevel.OFF);
         SSAA = b.comment("Render the world at 2x width and height, then downsample.",
                         "Takes priority over render scale and MSAA.",
-                        "Ignored while an Iris shader pack is active (the pack owns the post chain).")
+                        "Works with Iris packs, but costs roughly 4x the world pixels.")
                 .define("ssaa", false);
         FXAA = b.comment("Post-process edge smoothing on the final image.").define("fxaa", false);
         SMAA = b.comment("SMAA post-process with depth-aware edge detection.",

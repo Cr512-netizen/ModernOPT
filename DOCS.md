@@ -190,7 +190,9 @@ without forcing a native-resolution target. With whole-window off, generated fra
 world-only target and the HUD/hand stay native; that path is more expensive below 100 % scale.
 It works at 100 % scale too: ModernOPT keeps an off-screen world target when generation is enabled.
 MSR2 with an Iris pack keeps the world-only path because its HUD is rendered into a separate
-temporal UI layer; FSR 1, MSR2, Bilinear and Nearest use the faster whole-window path.
+temporal UI layer. In general, FSR 1, MSR2, Nearest and SMAA use the world-only path when frame
+generation is enabled, so generated frames share the real frame's reconstruction filter; Bilinear
+keeps the faster whole-window path because its presentation is the same linear upscale.
 
 Limitations are deliberate and documented:
 
@@ -278,9 +280,9 @@ Key points:
 ## Limitations (honest list)
 
 * MSAA is disabled while a shader pack is active; the pack brings its own antialiasing.
-* SSAA is also disabled while a shader pack is active. A 2x target followed by a switch back can
-  leave the pack with stale post-chain targets and silently vanilla-looking output; the setting is
-  turned off with one log message. Use SSAA without a pack.
+* SSAA works with an Iris pack as well: the 2x main target is what Iris sizes its gbuffers and
+  composite chain from, and Iris resizes back when SSAA is turned off. It costs roughly four times
+  the world pixels, so treat it as a quality mode rather than a general FPS option.
 * A shader pack owns its lighting pipeline, so effects it computes at internal resolution
   (shadows, SSAO, reflections) are also at internal resolution. That is the point of the feature,
   but it means very low scales soften those effects too.
