@@ -26,6 +26,7 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | SMAA | On / Off | Morphological anti-aliasing with depth-aware edge detection. Takes precedence over FXAA when both are on. |
 | FP16 world target | On / Off | Render the pre-upscale image into RGBA16F (HDR) instead of RGBA8. |
 | Whole-window | On / Off (default on) | Render the world, hand, HUD, chat and menus at the internal resolution, then present the finished frame through the selected upscaler. Off keeps the HUD native and restores MSR2's temporal history path. |
+| Native hand | On / Off (default off) | Keep the first-person hand at native resolution instead of rendering it inside the scaled world. Off makes shader-pack lighting and post effects affect the hand; whole-window only, the world-only path always keeps the native hand. |
 | HUD resolution | 50 - 100 % | World-only mode: the HUD is rendered at this percentage of the window; 100 is native. Ignored in whole-window mode, where the HUD follows the internal world resolution. |
 | Shadow map resolution | 512, 1024, 2048, 4096 | Absolute size of the shader pack's shadow map, independent of the render scale. |
 | Dynamic shadow skip | On / Off (default off) | Derive the shadow update interval from the measured FPS. The manual interval is ignored while on. |
@@ -456,9 +457,10 @@ the HUD stays pixel-sharp and is not composited.
 If the world reconstruction fails, ModernOPT falls back to spatial Lanczos and still composites the
 UI; if the UI target cannot be created, the world is presented without it and a warning is logged.
 
-Two implementation details: the shader pack cancels vanilla's hand pass, so the hand is drawn by ModernOPT
-into the world target, and the viewport repair also covers the small main target (a window-sized
-viewport leaking onto it produced floating geometry fragments).
+Two implementation details: by default the shader pack's in-world hand is kept in the scaled
+world target, so pack lighting and post effects apply to it; **Native hand** redraws it at native
+resolution after the upscale instead. The viewport repair also covers the small main target (a
+window-sized viewport leaking onto it produced floating geometry fragments).
 
 ### Shadow map resolution
 

@@ -33,6 +33,7 @@ public final class ModernOptConfig {
     public static final ModConfigSpec.IntValue SHADOW_TARGET_UPDATES;
     public static final ModConfigSpec.IntValue HUD_SCALE_PERCENT;
     public static final ModConfigSpec.BooleanValue SCALE_WHOLE_WINDOW;
+    public static final ModConfigSpec.BooleanValue NATIVE_HAND;
 
     // Frame generation
     public static final ModConfigSpec.BooleanValue FRAMEGEN_ENABLED;
@@ -89,6 +90,12 @@ public final class ModernOptConfig {
                         "and MSR2 keeps its temporal history/motion-vector path, which is sharper",
                         "on block edges but does not scale the interface.")
                 .define("scaleWholeWindow", true);
+        NATIVE_HAND = b.comment(
+                        "Keep the first-person hand at native resolution instead of rendering it inside",
+                        "the scaled world. Off (default) makes shader-pack lighting and post effects apply",
+                        "to the hand and upscales it with the world. Whole-window mode only; the world-only",
+                        "path keeps the native hand.")
+                .define("nativeHand", false);
         b.pop();
 
         b.comment("Shader pack shadow map.").push("shadows");

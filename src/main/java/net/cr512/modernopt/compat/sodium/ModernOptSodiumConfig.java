@@ -49,6 +49,7 @@ public final class ModernOptSodiumConfig implements ConfigEntryPoint {
     private static final ResourceLocation OVERLAY = id("overlay");
     private static final ResourceLocation HUD_SCALE = id("hud_scale");
     private static final ResourceLocation WHOLE_WINDOW = id("whole_window");
+    private static final ResourceLocation NATIVE_HAND = id("native_hand");
     private static final ResourceLocation SHADOW_INTERVAL = id("shadow_interval");
     private static final ResourceLocation OPEN_SETTINGS = id("open_settings");
 
@@ -115,7 +116,11 @@ public final class ModernOptSodiumConfig implements ConfigEntryPoint {
                 .addOption(booleanOption(builder, WHOLE_WINDOW, "modernopt.option.scaleWholeWindow",
                         ModernOptConfig.SCALE_WHOLE_WINDOW.getDefault(),
                         value -> { ModernOptConfig.SCALE_WHOLE_WINDOW.set(value); ModernOptSettings.refresh(); },
-                        () -> ModernOptConfig.SCALE_WHOLE_WINDOW.get()));
+                        () -> ModernOptConfig.SCALE_WHOLE_WINDOW.get()))
+                .addOption(booleanOption(builder, NATIVE_HAND, "modernopt.option.nativeHand",
+                        ModernOptConfig.NATIVE_HAND.getDefault(),
+                        value -> { ModernOptConfig.NATIVE_HAND.set(value); ModernOptSettings.refresh(); },
+                        () -> ModernOptConfig.NATIVE_HAND.get()));
         page.addOptionGroup(scaling);
 
         OptionGroupBuilder shadows = builder.createOptionGroup()

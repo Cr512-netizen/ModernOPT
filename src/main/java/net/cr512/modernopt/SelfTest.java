@@ -1347,6 +1347,8 @@ public final class SelfTest {
         swapMotionOnPair = name.contains("!swapmv");
         boolean noAnimation = name.contains("!noanim");
         System.setProperty("modernopt.bench.noAnimation", noAnimation ? "true" : "false");
+        RenderPipeline.setNativeHandOverride(name.contains("!nativehand") ? Boolean.TRUE
+                : name.contains("!scaledhand") ? Boolean.FALSE : null);
         Minecraft noAnimClient = Minecraft.getInstance();
         if (noAnimation) {
             // The FPS overlay digits change every frame and would dominate convergence/MAE even

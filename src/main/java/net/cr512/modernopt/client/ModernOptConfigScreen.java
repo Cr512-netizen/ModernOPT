@@ -253,6 +253,18 @@ public class ModernOptConfigScreen extends Screen {
                 Component.translatable("modernopt.option.scaleWholeWindow.tooltip")));
         addLeft(wholeWindow);
 
+        CycleButton<Boolean> nativeHand = CycleButton.onOffBuilder(ModernOptSettings.nativeHand())
+                .create(0, 0, COLUMN_WIDTH, 20,
+                        Component.translatable("modernopt.option.nativeHand"),
+                        (button, value) -> {
+                            ModernOptConfig.NATIVE_HAND.set(value);
+                            ModernOptSettings.refresh();
+                        });
+        nativeHand.setTooltip(Tooltip.create(
+                Component.translatable("modernopt.option.nativeHand.tooltip")));
+        setEnabled(nativeHand, ModernOptSettings.scaleWholeWindow());
+        addLeft(nativeHand);
+
         addLeft(new IntSlider(0, 0, COLUMN_WIDTH, 20,
                 Component.translatable("modernopt.option.fsrEasuSharpness"), 0, 100,
                 ModernOptSettings.fsrEasuSharpness(),

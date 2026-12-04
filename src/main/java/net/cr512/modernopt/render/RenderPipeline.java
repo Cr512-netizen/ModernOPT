@@ -233,6 +233,17 @@ public final class RenderPipeline {
      * depth buffer of the main target has been cleared.
      */
     private static boolean deferredHandThisFrame;
+    /** Benchmark-only override of the native-hand setting; null uses the config. */
+    private static Boolean nativeHandOverride;
+
+    /** Benchmark-only override: true keeps the native hand, false scales it with the world. */
+    public static void setNativeHandOverride(Boolean value) {
+        nativeHandOverride = value;
+    }
+
+    private static boolean nativeHand() {
+        return nativeHandOverride != null ? nativeHandOverride : ModernOptSettings.nativeHand();
+    }
 
     /** Whether the deferred native-resolution hand pass should run this frame. */
     public static boolean shouldRenderDeferredHand() {
@@ -1663,9 +1674,9 @@ public final class RenderPipeline {
             GlStateManager._depthMask(true);
             org.lwjgl.opengl.GL11C.glClearDepth(1.0D);
             org.lwjgl.opengl.GL11C.glClear(org.lwjgl.opengl.GL11C.GL_DEPTH_BUFFER_BIT);
-            // Iris cancels vanilla's hand pass while a pack is active and draws it inside the
-            // world pipeline instead. That copy never survives the composite at a reduced render
-            // scale, so the hand is redrawn natively right after this frame is upscaled.
+            // World-only mode keeps the native hand: the scaled world has already been
+            // reconstructed into the native target here, so there is no scaled target left for
+            // Iris' in-world hand. The scaled-hand setting applies to whole-window mode.
             deferredHandThisFrame = irisThisFrame;
             frameWorldTarget = null;
             GpuProfiler.endCpuUpscale();
@@ -2064,10 +2075,12 @@ public final class RenderPipeline {
         // GUI screen is open, vanilla does not rebind it before drawing the world behind the menu,
         // leaving a window-sized viewport on a small framebuffer and cropping the world to a corner.
         main.bindWrite(true);
-        // Iris cancels vanilla's hand pass; draw it ourselves like in the scaled mode. Without
-        // a pack the hand is already part of the whole-window image, so deferring it as well
-        // would submit the hand twice.
-        deferredHandThisFrame = irisThisFrame;
+        // Iris cancels vanilla's hand pass and draws it inside the world pipeline. By default the
+        // hand stays in that scaled image, so shader-pack lighting and post effects apply to it.
+        // Native hand (config or !nativehand) redraws it at native resolution after the upscale.
+        // Without a pack the hand is already part of the whole-window image, so deferring it as
+        // well would submit the hand twice.
+        deferredHandThisFrame = irisThisFrame && nativeHand();
         GpuProfiler.beginCpuWorld();
         GpuProfiler.begin(GpuProfiler.WORLD);
         return true;

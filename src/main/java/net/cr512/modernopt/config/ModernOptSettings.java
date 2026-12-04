@@ -27,6 +27,7 @@ public final class ModernOptSettings {
     private static volatile boolean fp16World = false;
     private static volatile int hudScalePercent = 100;
     private static volatile boolean scaleWholeWindow;
+    private static volatile boolean nativeHand;
     private static boolean benchmarkInitialScaleApplied;
 
     // Frame generation
@@ -109,6 +110,7 @@ public final class ModernOptSettings {
         fp16World = ModernOptConfig.FP16_WORLD.get();
         hudScalePercent = ModernOptConfig.HUD_SCALE_PERCENT.get();
         scaleWholeWindow = ModernOptConfig.SCALE_WHOLE_WINDOW.get();
+        nativeHand = ModernOptConfig.NATIVE_HAND.get();
 
         frameGenEnabled = ModernOptConfig.FRAMEGEN_ENABLED.get();
         frameGenMultiplier = ModernOptConfig.FRAMEGEN_MULTIPLIER.get();
@@ -213,6 +215,10 @@ public final class ModernOptSettings {
     /** Scale the whole frame (world + HUD + presentation) instead of only the world target. */
     public static boolean scaleWholeWindow() {
         return scaleWholeWindow;
+    }
+
+    public static boolean nativeHand() {
+        return nativeHand;
     }
 
     // Frame generation getters

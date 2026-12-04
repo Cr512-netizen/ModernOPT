@@ -21,7 +21,9 @@ rendering.
   real world images, their depth and MSR2 entity motion vectors. The HUD and first-person hand
   stay at the real-frame rate, so they never warp. Follows the active presentation path
   (whole-window or world-only).
-- **Native HUD** when whole-window is off; whole-window mode scales the HUD with the world.
+- **Scaled first-person hand** by default in whole-window mode, so shader-pack lighting and post
+  effects apply to it; enable **Native hand** to keep the viewmodel pixel-sharp. The HUD stays
+  native in the MSR2/SMAA split path, and world-only mode keeps both native.
 - **MSAA, SSAA, FXAA and SMAA** options, with sensible fallbacks when a shader pack owns the pipeline.
 - **Particle render distance** (8-256 blocks, default 64): distant particles are skipped before
   their vertices are built, which cuts the particle pass cost in busy scenes without changing
@@ -66,15 +68,15 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.15** - fixed the benchmark's 50% vs 75% inversion. The harness now pins the first state's
-render scale at process start; previously a 50% state started from the configured 75% and the
-75->50 resize left Iris/Complementary in a slow terrain state (~130 FPS instead of ~216). With
-the fix MSR2-50 measures ~195 FPS vs ~148 at 75%, and BILINEAR-50 ~218 vs ~161 at 75%. Run
-scale-changing states in separate processes for absolute FPS. The 0.9.14 MSR2 91-99% Lanczos
-sharpness fix remains.
+**0.9.16** - the first-person hand is now part of the scaled world by default, so shader-pack
+lighting and post effects apply to it; the HUD stays native in the MSR2/SMAA split path. Added
+a **Native hand** toggle (default off) and benchmark `!nativehand` / `!scaledhand` overrides.
+Measured with a native HUD: 50% MSR2 201.1 vs 201.3 FPS, 50% Bilinear+SMAA 209.2 vs 209.5,
+25% 257.6 vs 256.4 - the hand pass is not a throughput bottleneck, but the scaled hand gets the
+pack effects. The 0.9.15 benchmark scale pin and 0.9.14 MSR2 91-99% Lanczos fix remain.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.15).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.16).
 
 ## License
 
