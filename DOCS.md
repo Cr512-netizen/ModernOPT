@@ -364,6 +364,18 @@ effect: 50 % reaches 0.86 SSIM, 67 % 0.905 and 77 % 0.924. 67 % is the knee; 77 
 2 % more SSIM than 67 % for 11 % less mean FPS. The full JSON ranking is under `quality.ranking`;
 see [TESTING.md](TESTING.md#upscaler-quality-metrics).
 
+### Presets
+
+One-click bundles on the Upscaling tab (measured with Iris Complementary, 1920x1080):
+
+| Preset | Bundle | Mean FPS | SSIM |
+| --- | --- | ---: | ---: |
+| Ultra Quality | MSR2 85 % whole-window | ~140 | 0.88 |
+| Quality | MSR2 75 % whole-window | ~156 | 0.87 |
+| Balanced | MSR2 67 % whole-window | ~179 | 0.85 |
+| Performance | MSR2 50 % whole-window, shadows /4 | ~206 | 0.81 |
+| Ultra Performance | Bilinear 42 % whole-window, shadows /4, particles 32 | ~238 | 0.78 |
+
 ### Jitter mode
 
 With TAA disabled in the pack and `msr2.packTaa=false`, MSR2 owns the R2 jitter. The control is

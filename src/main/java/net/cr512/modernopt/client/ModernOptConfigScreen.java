@@ -167,49 +167,99 @@ public class ModernOptConfigScreen extends Screen {
                             ModernOptSettings.refresh();
                         }));
 
-        addLeft(Button.builder(Component.translatable("modernopt.option.temporalPreset"), button -> {
+        // Measured preset: Ultra Quality.
+        // MSR2-85, whole-window: 140.1 FPS / SSIM 0.87759 (Iris Complementary, 1920x1080).
+        addLeft(Button.builder(Component.translatable("modernopt.option.preset.ultraQuality"), button -> {
+                    ModernOptConfig.RENDER_SCALE_PERCENT.set(85);
+                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
+                    ModernOptConfig.SMAA.set(false);
+                    ModernOptConfig.FXAA.set(false);
+                    ModernOptConfig.MSAA.set(MsaaLevel.OFF);
+                    ModernOptConfig.SSAA.set(false);
+                    ModernOptConfig.SCALE_WHOLE_WINDOW.set(true);
+                    ModernOptConfig.SHADOW_UPDATE_INTERVAL.set(2.0);
+                    ModernOptConfig.FRAMEGEN_ENABLED.set(false);
+                    ModernOptSettings.refresh();
+                    this.rebuildWidgets();
+                })
+                .tooltip(Tooltip.create(Component.translatable("modernopt.option.preset.ultraQuality.tooltip")))
+                .bounds(0, 0, COLUMN_WIDTH, 20)
+                .build());
+
+        // Measured preset: Quality.
+        // MSR2-75, whole-window: 155.6 FPS / SSIM 0.86559 (Iris Complementary, 1920x1080).
+        addLeft(Button.builder(Component.translatable("modernopt.option.preset.quality"), button -> {
+                    ModernOptConfig.RENDER_SCALE_PERCENT.set(75);
+                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
+                    ModernOptConfig.SMAA.set(false);
+                    ModernOptConfig.FXAA.set(false);
+                    ModernOptConfig.MSAA.set(MsaaLevel.OFF);
+                    ModernOptConfig.SSAA.set(false);
+                    ModernOptConfig.SCALE_WHOLE_WINDOW.set(true);
+                    ModernOptConfig.SHADOW_UPDATE_INTERVAL.set(2.0);
+                    ModernOptConfig.FRAMEGEN_ENABLED.set(false);
+                    ModernOptSettings.refresh();
+                    this.rebuildWidgets();
+                })
+                .tooltip(Tooltip.create(Component.translatable("modernopt.option.preset.quality.tooltip")))
+                .bounds(0, 0, COLUMN_WIDTH, 20)
+                .build());
+
+        // Measured preset: Balanced.
+        // MSR2-67, whole-window: 178.5 FPS / SSIM 0.85305 (Iris Complementary, 1920x1080).
+        addLeft(Button.builder(Component.translatable("modernopt.option.preset.balanced"), button -> {
+                    ModernOptConfig.RENDER_SCALE_PERCENT.set(67);
+                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
+                    ModernOptConfig.SMAA.set(false);
+                    ModernOptConfig.FXAA.set(false);
+                    ModernOptConfig.MSAA.set(MsaaLevel.OFF);
+                    ModernOptConfig.SSAA.set(false);
+                    ModernOptConfig.SCALE_WHOLE_WINDOW.set(true);
+                    ModernOptConfig.SHADOW_UPDATE_INTERVAL.set(2.0);
+                    ModernOptConfig.FRAMEGEN_ENABLED.set(false);
+                    ModernOptSettings.refresh();
+                    this.rebuildWidgets();
+                })
+                .tooltip(Tooltip.create(Component.translatable("modernopt.option.preset.balanced.tooltip")))
+                .bounds(0, 0, COLUMN_WIDTH, 20)
+                .build());
+
+        // Measured preset: Performance.
+        // MSR2-50, whole-window: 205.9 FPS / SSIM 0.80991 (Iris Complementary, 1920x1080).
+        addLeft(Button.builder(Component.translatable("modernopt.option.preset.performance"), button -> {
+                    ModernOptConfig.RENDER_SCALE_PERCENT.set(50);
+                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
+                    ModernOptConfig.SMAA.set(false);
+                    ModernOptConfig.FXAA.set(false);
+                    ModernOptConfig.MSAA.set(MsaaLevel.OFF);
+                    ModernOptConfig.SSAA.set(false);
+                    ModernOptConfig.SCALE_WHOLE_WINDOW.set(true);
+                    ModernOptConfig.SHADOW_UPDATE_INTERVAL.set(4.0);
+                    ModernOptConfig.FRAMEGEN_ENABLED.set(false);
+                    ModernOptSettings.refresh();
+                    this.rebuildWidgets();
+                })
+                .tooltip(Tooltip.create(Component.translatable("modernopt.option.preset.performance.tooltip")))
+                .bounds(0, 0, COLUMN_WIDTH, 20)
+                .build());
+
+        // Measured preset: Ultra Performance (world-only MSR2-75 was only 99.7 FPS: native-HUD tax).
+        // BILINEAR-42, whole-window: 237.7 FPS / SSIM 0.77573 (Iris Complementary, 1920x1080).
+        addLeft(Button.builder(Component.translatable("modernopt.option.preset.ultraPerformance"), button -> {
                     ModernOptConfig.RENDER_SCALE_PERCENT.set(42);
-                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
+                    ModernOptConfig.UPSCALER.set(UpscalerType.BILINEAR);
+                    ModernOptConfig.SMAA.set(false);
+                    ModernOptConfig.FXAA.set(false);
+                    ModernOptConfig.MSAA.set(MsaaLevel.OFF);
+                    ModernOptConfig.SSAA.set(false);
+                    ModernOptConfig.SCALE_WHOLE_WINDOW.set(true);
+                    ModernOptConfig.SHADOW_UPDATE_INTERVAL.set(4.0);
+                    ModernOptConfig.PARTICLE_RENDER_DISTANCE.set(32);
+                    ModernOptConfig.FRAMEGEN_ENABLED.set(false);
                     ModernOptSettings.refresh();
                     this.rebuildWidgets();
                 })
-                .bounds(0, 0, COLUMN_WIDTH, 20)
-                .build());
-
-        addLeft(Button.builder(Component.translatable("modernopt.option.qualityPreset"), button -> {
-                    // MSR2 Quality uses a 1.5x per-axis upscale. At 67% the internal frame is
-                    // 1286x724 for a 1920x1080 window; the extra detail is what closes the gap to
-                    // the 50% Performance path.
-                    ModernOptConfig.RENDER_SCALE_PERCENT.set(67);
-                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
-                    ModernOptConfig.MSR2_LANCZOS.set(true);
-                    ModernOptConfig.MSR2_LANCZOS3.set(false);
-                    ModernOptConfig.MSR2_PACK_TAA.set(true);
-                    ModernOptConfig.MSR2_HISTORY_WEIGHT.set(0.60);
-                    ModernOptConfig.MSR2_SHARPNESS.set(60);
-                    ModernOptSettings.refresh();
-                    this.rebuildWidgets();
-                })
-                .bounds(0, 0, COLUMN_WIDTH, 20)
-                .build());
-
-        addLeft(Button.builder(Component.translatable("modernopt.option.jitterPreset"), button -> {
-                    // MSR2 owns the sub-pixel jitter. This is the mode that accumulates the R2
-                    // sequence into real detail; it requires TAA to be disabled in the shader
-                    // pack, otherwise both stages would jitter the same frame. RCAS 80 restores
-                    // the sharpness that the temporal blend softens, while keeping the SSIM/MAE
-                    // advantage over the matched FSR 1 control.
-                    ModernOptConfig.RENDER_SCALE_PERCENT.set(67);
-                    ModernOptConfig.UPSCALER.set(UpscalerType.MSR2);
-                    ModernOptConfig.MSR2_LANCZOS.set(true);
-                    ModernOptConfig.MSR2_LANCZOS3.set(false);
-                    ModernOptConfig.MSR2_PACK_TAA.set(false);
-                    ModernOptConfig.MSR2_HISTORY_WEIGHT.set(0.70);
-                    ModernOptConfig.MSR2_SHARPNESS.set(80);
-                    ModernOptSettings.refresh();
-                    this.rebuildWidgets();
-                })
-                .tooltip(Tooltip.create(Component.translatable("modernopt.option.jitterPreset.tooltip")))
+                .tooltip(Tooltip.create(Component.translatable("modernopt.option.preset.ultraPerformance.tooltip")))
                 .bounds(0, 0, COLUMN_WIDTH, 20)
                 .build());
 

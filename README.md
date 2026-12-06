@@ -41,10 +41,11 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Quick start
 
-- **Balanced:** 67 % scale, MSR2, Lanczos-2, RCAS 50.
-- **Quality:** the **Quality 67 %** preset, or 77 % scale with MSR2.
-- **Maximum FPS:** 42-50 % scale with FSR 1 or MSR2.
-- **MSR2 jitter:** disable TAA in the shader pack, then use **Quality 67 % jitter (TAA off)**.
+- **Ultra Quality:** MSR2 85 % whole-window. ~140 FPS / SSIM 0.88. Noticeably faster than native.
+- **Quality:** MSR2 75 % whole-window. ~156 FPS / SSIM 0.87.
+- **Balanced:** MSR2 67 % whole-window. ~179 FPS / SSIM 0.85.
+- **Performance:** MSR2 50 % whole-window, shadows /4. ~206 FPS / SSIM 0.81.
+- **Ultra Performance:** Bilinear 42 % whole-window, shadows /4, particles 32. ~238 FPS / SSIM 0.78. Fastest.
 - **Native HUD:** turn **Whole-window** off and keep **HUD resolution** at 100 %.
 - **Shadows:** enable **Dynamic shadow skip** and set the target between 30 and 144 updates/s.
 - **Particles:** lower **Particle render distance** on the Upscaling tab if a busy scene is
@@ -68,16 +69,15 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.18** - MSR2 tuning: fused Lanczos reconstruction at every scale (the output-resolution
-prepass round-trip is gone, upscale bucket −17% with identical SSIM) plus low-scale tuning at
-≤50% (stronger history, tighter variance box; parity with FSR1 confirmed: 0.810 vs 0.808).
-Measured honestly in single-state processes after finding multi-state benchmarks inflate SSIM
-by ~0.05 via history carryover — see `run/bench-metrics-singlestate.csv` methodology. The
-reverted HiZ-into-MSR2 assist is gone; HiZ culling and MDI-1 stay default-off and FPS-neutral.
-Harness: `!yaw`, `!chunkreload`, non-destructive `!hizbox` (clone-restore).
+**0.10.0** - five measured presets, all whole-window: Ultra Quality MSR2-85 (140 FPS /
+0.878, +85% over native), Quality MSR2-75 (156 / 0.866), Balanced MSR2-67 (179 / 0.853),
+Performance MSR2-50 with shadows /4 (206 / 0.810), Ultra Performance Bilinear-42 with shadows
+/4 and particles 32 (238 / 0.776). Found and documented: world-only MSR2 carries a 36-56%
+terrain-stage tax at 67-75% (Iris sizes its chain from the real window), so native HUD stays
+a manual toggle, not a preset. Single-state benchmark methodology throughout.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.18).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.10.0).
 
 ## License
 
