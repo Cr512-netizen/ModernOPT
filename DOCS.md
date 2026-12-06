@@ -33,7 +33,7 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | Shadow updates target | 30-144 per second (default 60) | Desired shadow-map rebuilds per second; the actual rate cannot exceed the frame rate. |
 | Frame generation | On / Off (default off) | Insert in-between frames interpolated from the previous and current real colour, depth and MSR2 vectors. The HUD and hand stay at the real-frame rate. |
 | Frames per real frame | 2x / 3x / 4x (default 2x) | Displayed frames per real world render. The effective rate is capped by the monitor refresh and the measured real render cost. |
-| Minimum real FPS | 40-120 (default 40) | Force generation off below 40 real FPS. The value can be raised, never lowered. |
+| Minimum real FPS | 35-120 (default 40) | Force generation off below 35 real FPS. The value can be raised, never lowered. |
 | Status overlay | On / Off | FPS, internal resolution, active filter, MSAA level, shadow held ratio and interval. |
 
 Anti-aliasing order is always *world -> SSAA downsample -> reconstruction filter -> SMAA or FXAA*,
@@ -177,7 +177,7 @@ the current real frame's interface and hand pixels, identified by comparing the 
 with the clean world image. Text, the crosshair and the held item therefore stay sharp and stable.
 
 **Scheduling:** up to N-1 in-between frames are presented per real frame, where N is the configured
-multiplier (2-4). Generation is forced off below **40 real FPS**; the setting can raise that floor
+multiplier (2-4). Generation is forced off below **35 real FPS**; the setting can raise that floor
 but never lower it. It is also skipped when there is no completed history, in menus, when paused,
 or when the real frame rate plus the requested multiplier would exceed the monitor refresh rate.
 The real frame itself is always presented. The generated frames add latency because the current
@@ -200,7 +200,7 @@ Limitations are deliberate and documented:
 * moving entities are approximate boxes, not per-pixel vectors; particles, translucency and
   animated water fall back to the current frame,
 * generated frames add GPU and presentation cost; the feature cannot repair a low base frame
-  rate, and below 40 FPS it is disabled,
+  rate, and below 35 FPS it is disabled,
 * generation needs a full extra frame of refresh headroom. At 138 real FPS on a 144 Hz display
   there is only ~4 % headroom, so the mod stays at 138 instead of adding irregular one-off frames.
   Lower the base frame rate or use a higher-refresh display if you want a full 2x,
@@ -209,7 +209,7 @@ Limitations are deliberate and documented:
 * the benchmark log now reports both the game frame rate (`avgFps`) and the presented frame rate
   (`displayedFps`), because generated frames do not increase Minecraft's own game FPS counter.
 
-Config keys are under `[framegen]`: `enabled`, `multiplier` (2-4), `minBaseFps` (40-120),
+Config keys are under `[framegen]`: `enabled`, `multiplier` (2-4), `minBaseFps` (35-120),
 `debugOverlay` and `reportDisplayedFps`. The last one is on by default: ModernOPT reports the
 presented frame rate through `Minecraft#getFps`, so Sodium Extra, the F3 screen and the ModernOPT
 overlay show the generated rate while frame generation is active. Turn it off to keep every FPS

@@ -444,7 +444,7 @@ public class ModernOptConfigScreen extends Screen {
                 value -> value + "x"));
 
         addRight(new IntSlider(0, 0, COLUMN_WIDTH, 20,
-                Component.translatable("modernopt.option.frameGenMinFps"), 40, 120,
+                Component.translatable("modernopt.option.frameGenMinFps"), 35, 120,
                 ModernOptSettings.frameGenMinBaseFps(),
                 value -> {
                     ModernOptConfig.FRAMEGEN_MIN_BASE_FPS.set(value);

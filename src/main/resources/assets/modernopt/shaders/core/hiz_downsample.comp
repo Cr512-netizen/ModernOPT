@@ -1,0 +1,39 @@
+#version 430
+
+// HiZ max-depth downsample (v1 vanilla terrain path).
+// Each destination texel stores the maximum of its 2x2 source texels
+// (farthest surface wins). Conservative for occlusion: a section is only
+// culled when its nearest depth is farther than the stored maximum.
+// Sky stays 1.0. Alpha stays 1.0.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(r32f, binding = 0) readonly uniform image2D SrcImage;
+layout(r32f, binding = 1) writeonly uniform image2D DstImage;
+
+layout(location = 0) uniform ivec2 SrcSize;
+layout(location = 1) uniform ivec2 DstSize;
+
+void main() {
+    ivec2 dstCoord = ivec2(gl_GlobalInvocationID.xy);
+    if (dstCoord.x >= DstSize.x || dstCoord.y >= DstSize.y) {
+        return;
+    }
+    ivec2 srcBase = dstCoord * 2;
+    ivec2 srcMax = SrcSize - ivec2(1);
+    ivec2 p00 = clamp(srcBase, ivec2(0), srcMax);
+    ivec2 p10 = clamp(srcBase + ivec2(1, 0), ivec2(0), srcMax);
+    ivec2 p01 = clamp(srcBase + ivec2(0, 1), ivec2(0), srcMax);
+    ivec2 p11 = clamp(srcBase + ivec2(1, 1), ivec2(0), srcMax);
+    float m00 = imageLoad(SrcImage, p00).r;
+    float m10 = imageLoad(SrcImage, p10).r;
+    float m01 = imageLoad(SrcImage, p01).r;
+    float m11 = imageLoad(SrcImage, p11).r;
+    // Non-finite source texels must not poison the maximum.
+    if (!(m00 >= 0.0 && m00 <= 1.0)) { m00 = 1.0; }
+    if (!(m10 >= 0.0 && m10 <= 1.0)) { m10 = 1.0; }
+    if (!(m01 >= 0.0 && m01 <= 1.0)) { m01 = 1.0; }
+    if (!(m11 >= 0.0 && m11 <= 1.0)) { m11 = 1.0; }
+    float m = max(max(m00, m10), max(m01, m11));
+    imageStore(DstImage, dstCoord, vec4(m, 0.0, 0.0, 1.0));
+}

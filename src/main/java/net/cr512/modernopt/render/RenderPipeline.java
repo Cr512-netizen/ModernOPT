@@ -197,6 +197,10 @@ public final class RenderPipeline {
     private static boolean loggedSmaaDepth;
     private static boolean loggedWholeWindowMsr2;
 
+    /** MDI-1 batcher for single-quad fullscreen presents; null until first use. */
+    private static IndirectBatcher indirectBatcher;
+    private static boolean loggedIndirectFallback;
+
     // MSR2 cached settings
     private static boolean cachedMsrEnabled = false;
     private static double cachedMsrVarianceScale = 2.0;
@@ -297,6 +301,75 @@ public final class RenderPipeline {
     private static boolean computeAvailable = false;
     private static Msr2TemporalCompute msrComputeProgram;
     private static boolean msrComputeFailed;
+
+    // HiZ terrain section culling (terrain sections only: no entities/BE/particles).
+    // Uses the previous frame's depth (1-frame lag, like FrameGenPipeline.captureWorld).
+    // First frame after invalidate (resize/scale/whole-window switch/lastIris/new level/
+    // F3+T/lastUpscaler) has hizValid=0 and culls nothing. Depth sources: world-only
+    // scaled/fastTarget single-sample depth (after resolveMsaa); whole-window+Iris
+    // IrisCompat.depthTextureId() else small main depth; 2x SSAA depth; never MSAA depth.
+    private static HiZTerrainPyramid hizPyramid;
+    private static HiZDownsampleCompute hizDownsample;
+    private static boolean hizDownsampleFailed;
+    private static boolean hizValid;
+    private static boolean hizSodiumBypassLogged;
+    private static boolean hizSupportLogged;
+    private static boolean hizLoggedNoShaders;
+    private static Boolean hizSodiumPresent;
+    private static int hizTested;
+    private static int hizCulled;
+    // Temporary bench diagnostics: rejections per gate. No behavior change: every gate keeps
+    // its verdict, these only count it. Reset in destroyHiZ, emitted on the [BENCH][HIZ] line.
+    private static int hizRejShadow;
+    private static int hizRejName;
+    private static int hizRejDisabled;
+    private static int hizRejInvalid;
+    private static int hizRejNoCpu;
+    private static int hizRejNoPrev;
+    private static int hizRejNoPyramid;
+    private static int hizRejNonFinite;
+    private static int hizDrawnNear;
+    private static int hizDrawnSkyfar;
+    private static int hizDrawnVisible;
+    /** One-shot verbose trace budget: at most 8 valid-rect verdicts logged per process. */
+    private static int hizTraceDone;
+    // One-shot copy diagnostics (first valid build per process). Proves the copy quad +
+    // downsample dispatches actually executed and the downloaded mip is not blank.
+    private static boolean hizCopyLogged;
+    private static int hizCopySrcId;
+    private static int hizCopySrcW;
+    private static int hizCopySrcH;
+    private static int hizCopyFboStatus;
+    private static int hizCopyDispatches;
+    /** Depth convention of the last copy source: 1 = reversed (Iris texture), 0 = standard. */
+    private static float hizCopyReversed;
+    private static long hizBuildNanos;
+    private static int hizBuildFrames;
+    /** Last reason HiZ did not cull/build, for the [BENCH][HIZ] line. Never null. */
+    private static String hizBypassReason = "uninitialized";
+    private static java.nio.FloatBuffer hizCpuPrev;
+    private static int hizCpuW;
+    private static int hizCpuH;
+    private static double hizPrevCamX;
+    private static double hizPrevCamY;
+    private static double hizPrevCamZ;
+    private static final Matrix4f hizPrevViewProj = new Matrix4f();
+    private static boolean hizHasPrevViewProj;
+    private static final Matrix4f hizCurViewProj = new Matrix4f();
+    private static double hizCurCamX;
+    private static double hizCurCamY;
+    private static double hizCurCamZ;
+    private static boolean hizLayerActive;
+    private static int hizLastLogTested;
+    private static int hizLastLogCulled;
+    /**
+     * True once the pre-render pose capture ran for the current frame. The post-render build
+     * consumes it: a build without a fresh capture culls nothing instead of testing against
+     * stale matrices. Set on the GameRenderer path (every mode, Sodium or vanilla), never on
+     * the vanilla per-layer path that Sodium merges away.
+     */
+    private static boolean hizPoseFresh;
+    private static net.minecraft.core.BlockPos hizPendingOrigin;
 
     /** Polyphase Lanczos tables shared with {@code msr_temporal.comp} (129 phases, 6 taps). */
     private static final int LANCZOS_PHASES = 129;
@@ -457,6 +530,7 @@ public final class RenderPipeline {
         if (minecraft.level == null || minecraft.noRender) {
             restoreWindowSizedMainTarget(minecraft);
             resetHistory();
+            invalidateHiZ();
             return;
         }
 
@@ -469,6 +543,7 @@ public final class RenderPipeline {
             net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
             lastUpscaler = null;
             // Do not carry a held shadow map across a dimension/world change.
             shadowHoldResetTargets();
@@ -481,6 +556,7 @@ public final class RenderPipeline {
             // restore the real window size instead of leaving the game locked at the old scale.
             restoreWindowSizedMainTarget(minecraft);
             resetHistory();
+            invalidateHiZ();
             return;
         }
 
@@ -502,6 +578,7 @@ public final class RenderPipeline {
             lastFrameGenPath = cachedFrameGenEnabled;
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
         }
 
         updateShadowEffectiveInterval();
@@ -540,6 +617,7 @@ public final class RenderPipeline {
         int windowHeight = minecraft.getWindow().getHeight();
         if (windowWidth <= 0 || windowHeight <= 0) {
             resetHistory();
+            invalidateHiZ();
             return;
         }
 
@@ -550,6 +628,7 @@ public final class RenderPipeline {
             lastIris = iris;
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
         }
         int samples = cachedMsaaSamples;
         if (cachedSsaa) {
@@ -586,6 +665,7 @@ public final class RenderPipeline {
                     && size[0] >= windowWidth && size[1] >= windowHeight) {
                 resetHistory();
                 resetMsr2History();
+                invalidateHiZ();
                 rememberUpscalerSettings(requested);
                 return;
             }
@@ -596,6 +676,7 @@ public final class RenderPipeline {
         if (!useful) {
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
             rememberUpscalerSettings(requested);
             return;
         }
@@ -604,6 +685,7 @@ public final class RenderPipeline {
         if (scaled == null) {
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
             return;
         }
 
@@ -623,6 +705,7 @@ public final class RenderPipeline {
         if (settingsChanged) {
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
         }
 
         // Initialize MSR2 history targets if needed. The colour/depth history lives at the
@@ -770,6 +853,46 @@ public final class RenderPipeline {
     }
 
     /**
+     * HiZ pose capture: stores the current frame's world-to-clip matrix, camera position and
+     * near/far for the post-render build step. Called unconditionally from
+     * {@link #jitterProjection} (GameRenderer path, pre-world-render), so it runs for every
+     * mode and with or without Sodium. Only marks the pose fresh when the result is finite;
+     * otherwise the build culls nothing that frame. Never throws.
+     */
+    private static void hizCapturePose(Camera camera, Matrix4f projection) {
+        try {
+            if (camera == null || projection == null || !projection.isFinite()) {
+                return;
+            }
+            double cx = camera.getPosition().x;
+            double cy = camera.getPosition().y;
+            double cz = camera.getPosition().z;
+            if (!Double.isFinite(cx) || !Double.isFinite(cy) || !Double.isFinite(cz)) {
+                return;
+            }
+            // World-to-view from the live camera (rotation conjugate + position), then
+            // world-to-clip with the unjittered world projection handed to the world pass.
+            tempQuat.set(camera.rotation()).conjugate();
+            tempMatrix.identity();
+            tempMatrix.rotate(tempQuat);
+            tempMatrix.translate((float) -cx, (float) -cy, (float) -cz);
+            hizCurViewProj.set(projection).mul(tempMatrix);
+            if (!hizCurViewProj.isFinite()) {
+                return;
+            }
+            hizCurCamX = cx;
+            hizCurCamY = cy;
+            hizCurCamZ = cz;
+            float[] nearFar = extractNearFar(projection);
+            hizLastNear = nearFar[0];
+            hizLastFar = nearFar[1];
+            hizPoseFresh = true;
+        } catch (Throwable ignored) {
+            // Fresh flag stays false: the build culls nothing instead of testing stale data.
+        }
+    }
+
+    /**
      * Applies the MSR2 sub-pixel jitter to the projection matrix that is about to be used by the
      * world pass and records the pose needed for reprojection.
      *
@@ -779,6 +902,11 @@ public final class RenderPipeline {
      */
     public static Matrix4f jitterProjection(Matrix4f projection, Camera camera) {
         net.cr512.modernopt.framegen.FrameGenPipeline.capturePose(camera, projection);
+        // HiZ pose capture, unconditional: this hook runs pre-LevelRenderer.renderLevel for
+        // every mode (world-only + whole-window, Sodium or vanilla), unlike hizBeginLayer
+        // which needs the vanilla per-layer path Sodium merges away. The post-render build
+        // commits these as the previous frame.
+        hizCapturePose(camera, projection);
         RenderTarget source = wholeWindowActive
                 ? Minecraft.getInstance().getMainRenderTarget() : scaled;
         if (!msr2JitterThisFrame || source == null) {
@@ -1595,6 +1723,12 @@ public final class RenderPipeline {
                         world, world, frameGenMotionTexture,
                         frameGenMotionWidth, frameGenMotionHeight);
             }
+            // HiZ uses the previous frame's depth (1-frame lag). Build from the small main
+            // now, before the hand/HUD overwrite its depth. Hand/HUD stay untouched.
+            try {
+                hizBuildFromWholeWindow(world);
+            } catch (Throwable ignored) {
+            }
             // The whole frame (world + hand + HUD) is still being drawn into the small main
             // target. Reconstruction is deferred to endWholeWindowFrame(), after the HUD has
             // been submitted, so the selected upscaler sees the complete frame instead of being
@@ -1631,6 +1765,14 @@ public final class RenderPipeline {
         try {
             if (world == scaled && scaled != null) {
                 scaled.resolveMsaa();
+            }
+            // HiZ depth source: scaled/fastTarget depth at internal size (world-only).
+            // MSAA is resolved above; never sample the multisampled depth.
+            // Uses the previous frame's depth for culling (1-frame lag); hand/HUD untouched
+            // because the build runs before reconstruction and the depth clear below.
+            try {
+                hizBuildFromWorld(world);
+            } catch (Throwable ignored) {
             }
             if (msr2ActiveThisFrame) {
                 try {
@@ -1732,12 +1874,12 @@ public final class RenderPipeline {
                     if (fxaa) {
                         TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                         post.bindWrite(true);
-                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                        drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                         main.bindWrite(true);
                         ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                     } else {
                         main.bindWrite(true);
-                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                        drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                     }
                 } else if (!fxaa && rcasSharpness <= 0.0F) {
                     // No sharpening requested: EASU can write straight into the real main target.
@@ -1745,11 +1887,11 @@ public final class RenderPipeline {
                     // sharpen, so running them with a zero lobe was pure overhead.
                     main.bindWrite(true);
                     if (useLanczos) {
-                        ShaderLibrary.drawLanczos(fsrPrimary, sourceTexture,
+                        drawLanczosSingle(fsrPrimary, sourceTexture,
                                 source.getDepthTextureId(), sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, true);
                     } else {
-                        ShaderLibrary.draw(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
+                        drawFilterSingle(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, 0.0F);
                     }
                 } else {
@@ -1757,23 +1899,23 @@ public final class RenderPipeline {
                     TextureTarget easu = ensureIntermediates(outWidth, outHeight, true);
                     easu.bindWrite(true);
                     if (useLanczos) {
-                        ShaderLibrary.drawLanczos(fsrPrimary, sourceTexture,
+                        drawLanczosSingle(fsrPrimary, sourceTexture,
                                 source.getDepthTextureId(), sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, true);
                     } else {
-                        ShaderLibrary.draw(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
+                        drawFilterSingle(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, 0.0F);
                     }
 
                     if (fxaa) {
                         TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                         post.bindWrite(true);
-                        ShaderLibrary.draw(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
+                        drawFilterSingle(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
                         main.bindWrite(true);
                         ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                     } else {
                         main.bindWrite(true);
-                        ShaderLibrary.draw(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
+                        drawFilterSingle(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
                     }
                 }
             } else {
@@ -1781,12 +1923,12 @@ public final class RenderPipeline {
                 if (fxaa) {
                     TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                     post.bindWrite(true);
-                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                    drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                     main.bindWrite(true);
                     ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                 } else {
                     main.bindWrite(true);
-                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                    drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                 }
             }
         } finally {
@@ -1808,6 +1950,183 @@ public final class RenderPipeline {
             case NEAREST -> library.nearest;
             case BILINEAR, FSR1, MSR2 -> library.bilinear;
         };
+    }
+
+    /**
+     * True when single-quad presents may go through the MDI-1 batcher. Gated on the
+     * {@code multiDiEnabled} flag and the driver capability; with the flag off (the default
+     * until HY4) every present below uses the direct path unchanged.
+     */
+    private static boolean useIndirectDraws() {
+        try {
+            return IndirectBatcher.isAvailable();
+        } catch (Throwable throwable) {
+            return false;
+        }
+    }
+
+    private static IndirectBatcher indirectBatcher() {
+        if (indirectBatcher == null) {
+            indirectBatcher = new IndirectBatcher();
+        }
+        return indirectBatcher;
+    }
+
+    private static void logIndirectFallback(Throwable throwable) {
+        if (!loggedIndirectFallback) {
+            loggedIndirectFallback = true;
+            ModernOPT.LOG.debug("[ModernOPT] indirect present failed, using direct draws",
+                    throwable);
+        }
+    }
+
+    /**
+     * Single-quad present mirroring {@code ShaderLibrary.draw}, submitted through the
+     * batcher when available. Uniforms, program and destination framebuffer are identical,
+     * so the pixels (including alpha 1.0 handling in the shaders) are unchanged.
+     */
+    private static void drawFilterSingle(ShaderInstance filter, int source, int sourceWidth,
+            int sourceHeight, int outputWidth, int outputHeight, float param0, float param1) {
+        IndirectBatcher batcher = useIndirectDraws() ? indirectBatcher() : null;
+        if (batcher == null || filter == null || filter.getId() == -1) {
+            ShaderLibrary.draw(filter, source, sourceWidth, sourceHeight,
+                    outputWidth, outputHeight, param0, param1);
+            return;
+        }
+        batcher.beginFrame();
+        try {
+            filter.setSampler("InputSampler", source);
+            setUniform2f(filter, "InputSize", (float) sourceWidth, (float) sourceHeight);
+            setUniform2f(filter, "OutputSize", (float) outputWidth, (float) outputHeight);
+            setUniform4f(filter, "Params", param0, param1, (float) sourceWidth,
+                    (float) sourceHeight);
+            filter.apply();
+            try {
+                batcher.addFullscreenQuad(filter.getId());
+                if (!batcher.flush()) {
+                    throw new IllegalStateException("indirect flush failed");
+                }
+            } finally {
+                filter.clear();
+            }
+            batcher.endFrame();
+        } catch (Throwable throwable) {
+            logIndirectFallback(throwable);
+            try {
+                batcher.endFrame();
+            } catch (Throwable ignored) {
+                // The direct fallback below redraws the same quad; nothing is lost.
+            }
+            ShaderLibrary.draw(filter, source, sourceWidth, sourceHeight,
+                    outputWidth, outputHeight, param0, param1);
+        }
+    }
+
+    /** Single-quad present mirroring {@code ShaderLibrary.drawLanczos}. */
+    private static void drawLanczosSingle(ShaderInstance shader, int source, int depth,
+            int sourceWidth, int sourceHeight, int outputWidth, int outputHeight,
+            float radius, boolean depthValid) {
+        drawLanczosSingle(shader, source, depth, sourceWidth, sourceHeight,
+                outputWidth, outputHeight, radius, depthValid, 0.0F, 0.0F);
+    }
+
+    /** Jittered variant mirroring {@code ShaderLibrary.drawLanczos} (MSR2 prepass). */
+    private static void drawLanczosSingle(ShaderInstance shader, int source, int depth,
+            int sourceWidth, int sourceHeight, int outputWidth, int outputHeight,
+            float radius, boolean depthValid, float jitterU, float jitterV) {
+        IndirectBatcher batcher = useIndirectDraws() ? indirectBatcher() : null;
+        if (batcher == null || shader == null || shader.getId() == -1) {
+            ShaderLibrary.drawLanczos(shader, source, depth, sourceWidth, sourceHeight,
+                    outputWidth, outputHeight, radius, depthValid, jitterU, jitterV);
+            return;
+        }
+        batcher.beginFrame();
+        try {
+            shader.setSampler("InputSampler", source);
+            shader.setSampler("DepthSampler", depth);
+            setUniform2f(shader, "InputSize", (float) sourceWidth, (float) sourceHeight);
+            setUniform4f(shader, "Params", radius, 0.0F, (float) sourceWidth,
+                    (float) sourceHeight);
+            setUniform1f(shader, "DepthValid", depth != 0 && depthValid ? 1.0F : 0.0F);
+            setUniform2f(shader, "Jitter", jitterU, jitterV);
+            shader.apply();
+            try {
+                batcher.addFullscreenQuad(shader.getId());
+                if (!batcher.flush()) {
+                    throw new IllegalStateException("indirect flush failed");
+                }
+            } finally {
+                shader.clear();
+            }
+            batcher.endFrame();
+        } catch (Throwable throwable) {
+            logIndirectFallback(throwable);
+            try {
+                batcher.endFrame();
+            } catch (Throwable ignored) {
+                // The direct fallback below redraws the same quad; nothing is lost.
+            }
+            ShaderLibrary.drawLanczos(shader, source, depth, sourceWidth, sourceHeight,
+                    outputWidth, outputHeight, radius, depthValid, jitterU, jitterV);
+        }
+    }
+
+    /**
+     * Single-quad MSR2 spatial present, mirroring the manual uniform setup in
+     * {@link #reconstructMsr2}. The SMAA 3-pass chain and frame generation stay on the
+     * direct path.
+     */
+    private static void drawMsrSpatialSingle(ShaderInstance msrSpatial, int color,
+            int depthTexture, int sourceWidth, int sourceHeight, float sharpness,
+            boolean edgeAware, float depthThreshold) {
+        IndirectBatcher batcher = useIndirectDraws() ? indirectBatcher() : null;
+        if (batcher == null || msrSpatial == null || msrSpatial.getId() == -1) {
+            msrSpatial.setSampler("TemporalColor", color);
+            msrSpatial.setSampler("DepthTexture", depthTexture);
+            setUniform2f(msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
+            setUniform1f(msrSpatial, "Sharpness", sharpness);
+            setUniform1f(msrSpatial, "EdgeAwareStrength", edgeAware ? 1.0F : 0.0F);
+            setUniform1f(msrSpatial, "DepthEdgeThreshold", depthThreshold);
+            msrSpatial.apply();
+            drawFullscreenQuad();
+            msrSpatial.clear();
+            return;
+        }
+        batcher.beginFrame();
+        try {
+            msrSpatial.setSampler("TemporalColor", color);
+            msrSpatial.setSampler("DepthTexture", depthTexture);
+            setUniform2f(msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
+            setUniform1f(msrSpatial, "Sharpness", sharpness);
+            setUniform1f(msrSpatial, "EdgeAwareStrength", edgeAware ? 1.0F : 0.0F);
+            setUniform1f(msrSpatial, "DepthEdgeThreshold", depthThreshold);
+            msrSpatial.apply();
+            try {
+                batcher.addFullscreenQuad(msrSpatial.getId());
+                if (!batcher.flush()) {
+                    throw new IllegalStateException("indirect flush failed");
+                }
+            } finally {
+                msrSpatial.clear();
+            }
+            batcher.endFrame();
+        } catch (Throwable throwable) {
+            logIndirectFallback(throwable);
+            try {
+                batcher.endFrame();
+            } catch (Throwable ignored) {
+                // The direct fallback below redraws the same quad; nothing is lost.
+            }
+            msrSpatial.setSampler("TemporalColor", color);
+            msrSpatial.setSampler("DepthTexture", depthTexture);
+            setUniform2f(msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
+            setUniform1f(msrSpatial, "Sharpness", sharpness);
+            setUniform1f(msrSpatial, "EdgeAwareStrength", edgeAware ? 1.0F : 0.0F);
+            setUniform1f(msrSpatial, "DepthEdgeThreshold", depthThreshold);
+            msrSpatial.apply();
+            drawFullscreenQuad();
+            msrSpatial.clear();
+        }
     }
 
     private static TextureTarget ensureIntermediates(int width, int height, boolean easuStage) {
@@ -2004,6 +2323,7 @@ public final class RenderPipeline {
             // them in a slower heap; BILINEAR-75 after MSR2-50 stayed ~35% slower until restart.
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
             main.resize(size[0], size[1], Minecraft.ON_OSX);
             ModernOPT.LOG.info("[ModernOPT] whole-window scaling: main target {}x{} -> {}x{}",
                     windowWidth, windowHeight, size[0], size[1]);
@@ -2035,6 +2355,7 @@ public final class RenderPipeline {
                     ModernOptSettings.msr2Lanczos() ? "on" : "off");
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
             loggedWholeWindowMsr2 = false;
             rememberUpscalerSettings(cachedUpscaler);
         }
@@ -2046,6 +2367,7 @@ public final class RenderPipeline {
             lastIris = irisThisFrame;
             resetHistory();
             resetMsr2History();
+            invalidateHiZ();
             loggedWholeWindowMsr2 = false;
         }
         msr2ThisFrame = wholeWindowTemporalSplit;
@@ -2253,6 +2575,7 @@ public final class RenderPipeline {
                 wholeWindowOutput.setFilterMode(org.lwjgl.opengl.GL11C.GL_LINEAR);
                 resetHistory();
                 resetMsr2History();
+                invalidateHiZ();
             }
             return wholeWindowOutput;
         } catch (Throwable throwable) {
@@ -2285,6 +2608,7 @@ public final class RenderPipeline {
             fastTarget.destroyBuffers();
             fastTarget = null;
         }
+        invalidateHiZ();
         try {
             fastTarget = new FastWorldTarget(width, height);
             ModernOPT.LOG.info("[ModernOPT] fast world target {}x{} (single colour+depth, no MSAA/FP16)",
@@ -2367,6 +2691,7 @@ public final class RenderPipeline {
             scaled = null;
         }
         resetHistory();
+        invalidateHiZ();
         try {
             scaled = new ScaledRenderTarget(width, height, samples, fp16);
         } catch (Throwable throwable) {
@@ -2414,6 +2739,7 @@ public final class RenderPipeline {
         // one; both temporal histories restart on the next frame.
         resetHistory();
         resetMsr2History();
+        invalidateHiZ();
         net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
     }
 
@@ -2459,6 +2785,13 @@ public final class RenderPipeline {
             }
             loadMsrCompute(resources);
             resetHistory();
+            invalidateHiZ();
+            hizLoggedNoShaders = false;
+            hizDownsampleFailed = false;
+            if (hizDownsample != null) {
+                try { hizDownsample.delete(); } catch (Throwable ignored) {}
+                hizDownsample = null;
+            }
             ModernOPT.LOG.info("[ModernOPT] upscaler shaders compiled");
             return true;
         } catch (Throwable throwable) {
@@ -2778,6 +3111,7 @@ public final class RenderPipeline {
     /** Drops every GL object; called from the client stopping event so nothing leaks on world exit. */
     public static void shutdown() {
         net.cr512.modernopt.framegen.FrameGenPipeline.shutdown();
+        destroyHiZ();
         restoreMainTarget();
         frameWorldTarget = null;
         fastWorldActive = false;
@@ -2910,6 +3244,1011 @@ public final class RenderPipeline {
         msr2CurrentColor = new HalfFloatTarget(width, height);
     }
 
+    // ==================== HIZ TERRAIN CULLING (terrain sections only) ====================
+    // 1-frame-lag: pre-render pose capture (GameRenderer path: every mode, Sodium or
+    // vanilla) -> post-render build from that frame's depth -> next frame culls against it.
+    // First frame after invalidate has hizValid=0 and culls nothing. No entities/BE/particles.
+    // Shadow pass never culled (shadowPassActive checked inside every predicate).
+
+    /** True when HiZ section culling may run this frame (config ON, GL 4.3, shaders OK). */
+    public static boolean hizEnabled() {
+        if (!ModernOptSettings.hizTerrain()) {
+            return false;
+        }
+        try {
+            if (!org.lwjgl.opengl.GL.getCapabilities().OpenGL43) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether Sodium is present. Informational only: HiZ no longer bypasses when Sodium is
+     * installed. The Beam Sodium hook calls {@link #hizShouldSkipSection} / {@link #isHiZCullingActive},
+     * so the pyramid must build with Sodium present. Kept for diagnostics.
+     */
+    private static boolean hizSodiumInstalled() {
+        if (hizSodiumPresent != null) {
+            return hizSodiumPresent;
+        }
+        try {
+            Class.forName("net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer",
+                    false, RenderPipeline.class.getClassLoader());
+            hizSodiumPresent = Boolean.TRUE;
+        } catch (Throwable ignored) {
+            hizSodiumPresent = Boolean.FALSE;
+        }
+        return hizSodiumPresent;
+    }
+
+    /** Records why the current frame is not culling (bench log only, never throws). */
+    private static void hizNoteBypass(String reason) {
+        hizBypassReason = reason;
+    }
+
+    /** Resets the one-shot HiZ verbose trace budget so a new `!hiz` state re-logs first tests. */
+    public static void resetHizTrace() {
+        hizTraceDone = 0;
+    }
+
+    private static void ensureHizCompute(ResourceProvider resources) {
+        if (!hizEnabled() || hizDownsample != null || hizDownsampleFailed) {
+            return;
+        }
+        try {
+            hizDownsample = HiZDownsampleCompute.load(resources);
+            if (!hizSupportLogged) {
+                hizSupportLogged = true;
+                ModernOPT.LOG.info("[ModernOPT] HiZ: GL 4.3+ downsample compute available");
+            }
+        } catch (Throwable throwable) {
+            hizDownsample = null;
+            hizDownsampleFailed = true;
+            ModernOPT.LOG.warn("[ModernOPT] HiZ downsample unavailable, HiZ stays disabled", throwable);
+        }
+    }
+
+    private static void ensureHiZTargets(int width, int height) {
+        if (!hizEnabled()) {
+            return;
+        }
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        if (hizPyramid != null && hizPyramid.getWidth() == width && hizPyramid.getHeight() == height) {
+            return;
+        }
+        if (hizPyramid != null) {
+            hizPyramid.destroy();
+            hizPyramid = null;
+        }
+        try {
+            hizPyramid = HiZTerrainPyramid.create(width, height);
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.warn("[ModernOPT] cannot allocate HiZ {}x{}, HiZ stays disabled",
+                    width, height, throwable);
+            hizPyramid = null;
+            hizValid = false;
+            return;
+        }
+        // First frame after (re)allocation: cull nothing (spec: hizValid=0).
+        invalidateHiZ();
+        if (Boolean.getBoolean("modernopt.bench")) {
+            ModernOPT.LOG.info("[BENCH][HIZ] allocated {}x{} levels={}",
+                    width, height, hizPyramid.getLevels());
+        }
+    }
+
+    /** First frame after invalidate: hizValid=0, cull nothing. Mirrors resetMsr2History. */
+    public static void invalidateHiZ() {
+        hizValid = false;
+        hizLayerActive = false;
+        hizHasPrevViewProj = hizHasPrevViewProj && hizCpuPrev != null;
+        hizNoteBypass("invalidated");
+        // Keep the allocation and the previous CPU depth (if any); only new depth validates.
+        // When size mismatches the next ensureHiZTargets reallocates and stays invalid.
+    }
+
+    private static void destroyHiZ() {
+        if (hizDownsample != null) {
+            try { hizDownsample.delete(); } catch (Throwable ignored) {}
+            hizDownsample = null;
+        }
+        hizDownsampleFailed = false;
+        if (hizPyramid != null) {
+            hizPyramid.destroy();
+            hizPyramid = null;
+        }
+        hizValid = false;
+        hizLayerActive = false;
+        hizHasPrevViewProj = false;
+        hizCpuPrev = null;
+        hizCpuW = 0;
+        hizCpuH = 0;
+        hizTested = 0;
+        hizCulled = 0;
+        hizRejShadow = 0;
+        hizRejName = 0;
+        hizRejDisabled = 0;
+        hizRejInvalid = 0;
+        hizRejNoCpu = 0;
+        hizRejNoPrev = 0;
+        hizRejNoPyramid = 0;
+        hizRejNonFinite = 0;
+        hizDrawnNear = 0;
+        hizDrawnSkyfar = 0;
+        hizDrawnVisible = 0;
+        hizBuildNanos = 0;
+        hizBuildFrames = 0;
+        hizLastLogTested = 0;
+        hizLastLogCulled = 0;
+        hizPoseFresh = false;
+        hizBypassReason = "destroyed";
+    }
+
+    /** Remembers the current section origin for the next draw check (vanilla path, same thread). */
+    public static void hizNoteOrigin(net.minecraft.core.BlockPos pos) {
+        hizPendingOrigin = pos;
+    }
+
+    /** Per-draw check used by the vanilla {@code renderSectionLayer} wrap (no locals needed). */
+    public static boolean hizShouldDrawPending() {
+        net.minecraft.core.BlockPos pos = hizPendingOrigin;
+        if (pos == null) {
+            return true;
+        }
+        return hizShouldDraw(pos);
+    }
+
+    /**
+     * Whole-layer skip verdict for the cancellable HEAD hook. Always false in v1: there is
+     * no valid whole-layer occlusion test (a per-section verdict cannot cancel a full layer
+     * without blanking terrain), and the Sodium-merged method must never be cancelled.
+     * Kept as the single place for any future layer-level test. Never throws.
+     */
+    public static boolean hizShouldSkipLayer(net.minecraft.client.renderer.RenderType renderType) {
+        try {
+            if (shadowPassActive()) {
+                return false;
+            }
+            if (!isHizCullableLayer(renderType)) {
+                return false;
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isHizCullableLayer(net.minecraft.client.renderer.RenderType renderType) {
+        // Opaque/cutout only. Never translucent/water, never tripwire/debug.
+        return renderType == net.minecraft.client.renderer.RenderType.solid()
+                || renderType == net.minecraft.client.renderer.RenderType.cutoutMipped()
+                || renderType == net.minecraft.client.renderer.RenderType.cutout();
+    }
+
+    /**
+     * Layer gate for the vanilla {@code renderSectionLayer} path. Decides whether vanilla
+     * per-section tests may run. Never culls by itself; the per-section skip happens in
+     * {@link #hizShouldDraw}. No Sodium gate: the Beam Sodium hook shares the same pyramid,
+     * so the build must run with Sodium present.
+     *
+     * <p>Deliberately writes NO pose state: the pre-render {@code hizCapturePose} (GameRenderer
+     * path, live camera + unjittered world projection) is the single source of truth for the
+     * build commit. An earlier revision refreshed {@code hizCurViewProj} here from the layer
+     * {@code modelView}; under Sodium the merged method's matrices are not the world view
+     * (trace showed camera-height geometry landing on sky rows with a valid rect), which
+     * poisoned every verdict. Vanilla values would be equivalent to the capture anyway.</p>
+     */
+    public static void hizBeginLayer(net.minecraft.client.renderer.RenderType renderType,
+            double camX, double camY, double camZ,
+            Matrix4f modelView, Matrix4f projection) {
+        // The shadow pass uses its own sun matrices; never let it touch HiZ state.
+        if (shadowPassActive()) {
+            hizNoteBypass("shadow-pass");
+            return;
+        }
+        hizLayerActive = false;
+        if (!hizEnabled() || !hizValid || hizCpuPrev == null || !hizHasPrevViewProj) {
+            hizNoteBypass(!hizValid ? "invalid" : "disabled-or-no-depth");
+            return;
+        }
+        if (!isHizCullableLayer(renderType)) {
+            hizNoteBypass("translucent-layer");
+            return;
+        }
+        if (!hizCurViewProj.isFinite()) {
+            hizNoteBypass("bad-matrices");
+            return;
+        }
+        hizLayerActive = true;
+    }
+
+    /**
+     * Clean API for the Beam Sodium hook: skip verdict for one 16x16x16 terrain section.
+     *
+     * @param originX section origin X (block coords, 16-aligned)
+     * @param originY section origin Y (block coords, 16-aligned)
+     * @param originZ section origin Z (block coords, 16-aligned)
+     * @param renderTypeName render layer name (e.g. "solid", "cutout_mipped", "cutout",
+     *                       "translucent"); opaque/cutout only, translucent rejected by name
+     * @return true to SKIP (cull) the section, false to draw. Never throws; any failure
+     *         draws. Shadow pass never culls (checked inside). No entity APIs.
+     */
+    public static boolean hizShouldSkipSection(int originX, int originY, int originZ,
+            String renderTypeName) {
+        try {
+            // Shadow pass uses sun matrices: never cull, even if the caller forgets to check.
+            if (shadowPassActive()) {
+                hizNoteBypass("shadow-pass");
+                hizRejShadow++;
+                return false;
+            }
+            // Type check by caller + name safety here: only solid/cutout families cull.
+            if (!isHizCullableName(renderTypeName)) {
+                hizRejName++;
+                return false;
+            }
+            // Split gates (same verdicts as the old combined check) so the bench line shows
+            // which one eats sections. First failure wins.
+            if (!hizEnabled()) {
+                hizRejDisabled++;
+                return false;
+            }
+            if (!hizValid) {
+                hizRejInvalid++;
+                return false;
+            }
+            if (hizCpuPrev == null) {
+                hizRejNoCpu++;
+                return false;
+            }
+            if (!hizHasPrevViewProj) {
+                hizRejNoPrev++;
+                return false;
+            }
+            if (hizPyramid == null) {
+                hizRejNoPyramid++;
+                return false;
+            }
+            // Reached the depth test: count it so [BENCH][HIZ] proves the hook fires.
+            hizTested++;
+            if (!hizCurViewProj.isFinite()) {
+                hizRejNonFinite++;
+                return false;
+            }
+            // One-shot verbose trace: eligibility only, budget is CLAIMED at emit time for
+            // verdicts with a valid rect (or culled), so degenerate early-outs (near/behind/
+            // off-screen/sky) can no longer eat the 8 lines. Only reachable when hizEnabled.
+            boolean traceThis = hizTraceDone < 8;
+            boolean draw = hizTestSection(originX, originY, originZ, traceThis, renderTypeName);
+            return !draw;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * True when HiZ has valid previous-frame depth and per-section queries may cull.
+     * Beam Sodium hook fast-path: check once per frame/chunk, then call
+     * {@link #hizShouldSkipSection} per section. Shadow pass always reports inactive.
+     * Same gates as the skip path (minus the per-call name check): no vanilla-layer
+     * dependency, so it stays live when Sodium merges the vanilla section path away.
+     */
+    public static boolean isHiZCullingActive() {
+        try {
+            if (shadowPassActive()) {
+                return false;
+            }
+            return hizEnabled() && hizValid && hizCpuPrev != null && hizHasPrevViewProj
+                    && hizPyramid != null && hizCurViewProj.isFinite();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Name-safety guard for the Sodium hook: opaque/cutout only. The caller also checks the
+     * RenderType, but a string check here keeps a future translucent/water/tripwire layer from
+     * ever being culled even if the caller passes the wrong type.
+     */
+    private static boolean isHizCullableName(String renderTypeName) {
+        if (renderTypeName == null) {
+            return false;
+        }
+        String n = renderTypeName.toLowerCase(java.util.Locale.ROOT);
+        if (n.contains("transluc")) {
+            return false;
+        }
+        if (n.contains("tripwire")) {
+            return false;
+        }
+        return n.contains("solid") || n.contains("cutout");
+    }
+
+    /**
+     * Conservative per-section test against the previous frame's max-depth.
+     *
+     * @return true to draw, false to skip. Never skips unless every check passes.
+     */
+    public static boolean hizShouldDraw(net.minecraft.core.BlockPos origin) {
+        if (!hizLayerActive || !hizValid || hizCpuPrev == null || !hizHasPrevViewProj) {
+            return true;
+        }
+        if (shadowPassActive()) {
+            hizNoteBypass("shadow-pass");
+            return true;
+        }
+        hizTested++;
+        try {
+            // Vanilla path never traces (trace budget is reserved for the Sodium hook).
+            return hizTestSection(origin.getX(), origin.getY(), origin.getZ(), false, null);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /**
+     * Shared conservative occlusion test for one 16x16x16 section origin. Projects the AABB
+     * (origin + 16) with the PREVIOUS view-projection (matches hizCpuPrev), dilates by
+     * camera-delta + margin, never culls within 8 blocks, sky/far never culled.
+     * Counts culled in hizCulled. Never throws.
+     *
+     * <p>CODE ANSWER (wall-at-4-blocks diagnosis): this test reads ONLY the tiny CPU copy
+     * {@code hizCpuPrev} (mip 2 of the GPU max-pyramid, e.g. 240x135 for a 960x540 source) —
+     * never the GPU pyramid directly. The copy holds linearized depth 0..1 (0 = near plane,
+     * 1 = far/sky), max-filtered over each 4x4 source block, NaN/Inf sanitized to 1.0. A dirt
+     * wall 4 blocks out linearizes to ~0.004 (near 0.05, far ~1000: linear ~= dist/far), so
+     * wall pixels ARE near-zero in the copy and sections fully behind the wall project onto
+     * them with nearestLinear (~0.01-0.02 at 10-20 blocks) clearly above maxDepth + margin —
+     * the depth data itself can prove occlusion. If such sections still draw, the eater is a
+     * gate, not the data. Prime suspect for the wall run is {@code drawn-near}: sections are
+     * 16^3, so anything whose nearest corner is within 8 blocks of the camera always draws,
+     * and a wall starting 4 blocks out puts the whole first section row behind/around it
+     * inside that shell. Runner-up is {@code drawn-visible}, which lumps behind-camera,
+     * off-screen-in-previous-frame (1-frame lag + pan motion), degenerate rects, maxDepth
+     * sky (rect straddles the wall silhouette so its max is 1.0) and genuinely visible.
+     * The per-gate counters on the [BENCH][HIZ] line will say which one it is.</p>
+     *
+     * @return true to draw, false to skip (occluded).
+     */
+    private static boolean hizTestSection(int originX, int originY, int originZ,
+            boolean trace, String traceName) {
+        try {
+            // 16x16x16 section AABB in world space.
+            double minX = originX;
+            double minY = originY;
+            double minZ = originZ;
+            double maxX = minX + 16.0;
+            double maxY = minY + 16.0;
+            double maxZ = minZ + 16.0;
+
+            // Camera-delta dilation: the previous depth is 1 frame old. Expand the projected
+            // bounds conservatively so camera motion can only shrink culling, never grow it.
+            double dx = hizCurCamX - hizPrevCamX;
+            double dy = hizCurCamY - hizPrevCamY;
+            double dz = hizCurCamZ - hizPrevCamZ;
+            double camDelta = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            // Base 1.5% NDC margin + 1% per block moved, capped at 8%. Depth margin 0.002 + delta.
+            double uvMargin = Math.min(0.08, 0.015 + camDelta * 0.01);
+            double depthMargin = Math.min(0.02, 0.002 + camDelta * 0.002);
+            // Large nearby sections are never worth the risk in v1: always draw within 8 blocks.
+            double nearestDistSq = nearestDistanceSq(minX, minY, minZ, maxX, maxY, maxZ,
+                    hizCurCamX, hizCurCamY, hizCurCamZ);
+            if (nearestDistSq < 64.0) {
+                hizDrawnNear++;
+                return true;
+            }
+
+            double minU = 1.0, maxU = -1.0, minV = 1.0, maxV = -1.0;
+            double nearestLinear = 1.0;
+            boolean anyBehind = false;
+            // Project 8 corners with the PREVIOUS view-projection (matches hizCpuPrev).
+            // Column-major JOML rows: clip.x = m00*x + m10*y + m20*z + m30,
+            // clip.y = m01*x + m11*y + m21*z + m31, clip.z = m02*x + m12*y + m22*z + m32,
+            // clip.w = m03*x + m13*y + m23*z + m33 (the perspective row, -z_view).
+            // The w row must NOT use m30/m31/m32 (that is the translation column, which for
+            // VP equals the projection's own column: 2*far*near/(near-far) * z_world, i.e.
+            // w > 0 only for negative world z). That transposition made every rect degenerate
+            // (behind-camera/off-screen) and culled stay 0 across all scenes.
+            for (int i = 0; i < 8; i++) {
+                double x = (i & 1) == 0 ? minX : maxX;
+                double y = (i & 2) == 0 ? minY : maxY;
+                double z = (i & 4) == 0 ? minZ : maxZ;
+                double w = hizPrevViewProj.m03() * x + hizPrevViewProj.m13() * y
+                        + hizPrevViewProj.m23() * z + hizPrevViewProj.m33();
+                if (!(w > 1.0e-6)) {
+                    anyBehind = true;
+                    break;
+                }
+                double px = hizPrevViewProj.m00() * x + hizPrevViewProj.m10() * y
+                        + hizPrevViewProj.m20() * z + hizPrevViewProj.m30();
+                double py = hizPrevViewProj.m01() * x + hizPrevViewProj.m11() * y
+                        + hizPrevViewProj.m21() * z + hizPrevViewProj.m31();
+                double pz = hizPrevViewProj.m02() * x + hizPrevViewProj.m12() * y
+                        + hizPrevViewProj.m22() * z + hizPrevViewProj.m32();
+                double ndcX = px / w;
+                double ndcY = py / w;
+                double ndcZ = pz / w;
+                double u = ndcX * 0.5 + 0.5;
+                double v = ndcY * 0.5 + 0.5;
+                if (u < minU) minU = u;
+                if (u > maxU) maxU = u;
+                if (v < minV) minV = v;
+                if (v > maxV) maxV = v;
+                // NDC z -1..1 -> non-linear 0..1, then reuse the copy-shader linearize approx.
+                // The CPU copy already stores linear depth, so convert the test depth the same way
+                // with the stored near/far is ideal; without them, compare conservatively in NDC:
+                // use linear via inverse of the copy formula with last near/far.
+                double nonLinear = ndcZ * 0.5 + 0.5;
+                double linear = linearizeDepth(nonLinear, hizLastNear, hizLastFar);
+                if (linear < nearestLinear) {
+                    nearestLinear = linear;
+                }
+            }
+            if (anyBehind) {
+                // Corner behind the previous camera: cannot prove occlusion. Lumped into
+                // drawn-visible (conservative draw, not a data rejection). No trace: no rect.
+                hizDrawnVisible++;
+                return true;
+            }
+            // Fully off-screen in the previous frame: frustum culling owns this, HiZ stays out.
+            // No trace: no rect.
+            if (maxU < 0.0 || minU > 1.0 || maxV < 0.0 || minV > 1.0) {
+                hizDrawnVisible++;
+                return true;
+            }
+            // Far plane / sky: linear ~1.0 can never be proven occluded. No trace: no rect.
+            if (!(nearestLinear < 0.999)) {
+                hizDrawnSkyfar++;
+                return true;
+            }
+            minU = Math.max(0.0, minU - uvMargin);
+            maxU = Math.min(1.0, maxU + uvMargin);
+            minV = Math.max(0.0, minV - uvMargin);
+            maxV = Math.min(1.0, maxV + uvMargin);
+            if (minU >= maxU || minV >= maxV) {
+                hizDrawnVisible++;
+                return true;
+            }
+            // Rect space is hizCpuPrev texels = the small downloaded mip (mip 2, e.g.
+            // 240x135 for a 960x540 source), NOT level-0 pixels. The GPU pyramid's level 0
+            // stays full-res for the max-filter chain, but the CPU test only ever samples
+            // the mip-2 copy, so u/v map onto cpuW/cpuH here. Orientation matches the copy:
+            // blit.vsh writes texCoord = Position.xy with no flip, so buffer row 0 is NDC
+            // y = -1 (screen bottom), exactly what row = v*H addresses. No (1-v) flip.
+            int x0 = (int) Math.floor(minU * hizCpuW);
+            int x1 = (int) Math.ceil(maxU * hizCpuW);
+            int y0 = (int) Math.floor(minV * hizCpuH);
+            int y1 = (int) Math.ceil(maxV * hizCpuH);
+            x0 = Math.max(0, x0); x1 = Math.min(hizCpuW, x1);
+            y0 = Math.max(0, y0); y1 = Math.min(hizCpuH, y1);
+            if (x0 >= x1 || y0 >= y1) {
+                hizDrawnVisible++;
+                if (trace) {
+                    hizTraceRect(traceName, originX, originY, originZ,
+                            x0, y0, x1, y1, Double.NaN, nearestLinear, depthMargin,
+                            "visible-depth");
+                }
+                return true;
+            }
+            // v1 sampling: test the 4 corners + centre of the projected rect (cheap, conservative
+            // because the buffer holds max depth: missing the true max only shrinks culling).
+            float maxDepth = 0.0f;
+            maxDepth = Math.max(maxDepth, cpuDepthAt(x0, y0));
+            maxDepth = Math.max(maxDepth, cpuDepthAt(x1 - 1, y0));
+            maxDepth = Math.max(maxDepth, cpuDepthAt(x0, y1 - 1));
+            maxDepth = Math.max(maxDepth, cpuDepthAt(x1 - 1, y1 - 1));
+            maxDepth = Math.max(maxDepth, cpuDepthAt((x0 + x1) / 2, (y0 + y1) / 2));
+            if (!(maxDepth > 0.0f) || maxDepth >= 1.0f) {
+                // Rect sees only sky/far (e.g. straddles the wall silhouette): max is 1.0,
+                // nothing can be proven behind it. Counted as visible (conservative draw).
+                hizDrawnVisible++;
+                if (trace) {
+                    hizTraceRect(traceName, originX, originY, originZ,
+                            x0, y0, x1, y1, maxDepth, nearestLinear, depthMargin,
+                            "visible-depth");
+                }
+                return true;
+            }
+            // Occluded only when even the nearest corner is clearly behind the farthest occluder.
+            if (nearestLinear > maxDepth + depthMargin) {
+                hizCulled++;
+                if (trace) {
+                    hizTraceRect(traceName, originX, originY, originZ,
+                            x0, y0, x1, y1, maxDepth, nearestLinear, depthMargin,
+                            "culled");
+                }
+                return false;
+            }
+            hizDrawnVisible++;
+            if (trace) {
+                hizTraceRect(traceName, originX, originY, originZ,
+                        x0, y0, x1, y1, maxDepth, nearestLinear, depthMargin,
+                        "visible-depth");
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /**
+     * Claimed trace emit: only verdicts WITH a valid rect (or culled, which implies one)
+     * reach here. Claims one of 8 budget slots and logs the line; degenerate early-outs
+     * never call this, so they can no longer eat the budget. If the whole run produces no
+     * line, zero sections ever reached a real depth comparison — itself the diagnosis.
+     * Pure logging: never affects the verdict. Never throws.
+     */
+    private static void hizTraceRect(String traceName, int originX, int originY, int originZ,
+            int x0, int y0, int x1, int y1, double maxDepth, double nearest,
+            double margin, String verdict) {
+        try {
+            if (hizTraceDone >= 8) {
+                return;
+            }
+            hizTraceDone++;
+            hizEmitTrace(traceName, originX, originY, originZ, x0, y0, x1, y1,
+                    maxDepth, nearest, margin, verdict);
+        } catch (Throwable ignored) {
+            // Logging must never break a culling verdict.
+        }
+    }
+
+    /**
+     * One-shot verbose trace for the wall-occlusion diagnosis. Each line
+     * carries the section origin, layer name, projected CPU rect, sampled max depth, the
+     * section's nearest linearized depth, the depth margin, the verdict and the camera.
+     * Pure logging: never affects the verdict. Never throws.
+     */
+    private static void hizEmitTrace(String traceName, int originX, int originY, int originZ,
+            int x0, int y0, int x1, int y1, double maxDepth, double nearest,
+            double margin, String verdict) {
+        try {
+            ModernOPT.LOG.info("[BENCH][HIZ-TRACE] origin=({},{},{}) name={} rect=({},{},{},{})"
+                            + " maxDepth={} nearest={} margin={} verdict={} cam=({},{},{})",
+                    originX, originY, originZ, String.valueOf(traceName), x0, y0, x1, y1,
+                    String.format(java.util.Locale.ROOT, "%.4f", maxDepth),
+                    String.format(java.util.Locale.ROOT, "%.4f", nearest),
+                    String.format(java.util.Locale.ROOT, "%.4f", margin), verdict,
+                    String.format(java.util.Locale.ROOT, "%.2f", hizCurCamX),
+                    String.format(java.util.Locale.ROOT, "%.2f", hizCurCamY),
+                    String.format(java.util.Locale.ROOT, "%.2f", hizCurCamZ));
+        } catch (Throwable ignored) {
+            // Logging must never break a culling verdict.
+        }
+    }
+
+    private static double nearestDistanceSq(double minX, double minY, double minZ,
+            double maxX, double maxY, double maxZ, double cx, double cy, double cz) {
+        double dx = 0.0;
+        if (cx < minX) dx = minX - cx;
+        else if (cx > maxX) dx = cx - maxX;
+        double dy = 0.0;
+        if (cy < minY) dy = minY - cy;
+        else if (cy > maxY) dy = cy - maxY;
+        double dz = 0.0;
+        if (cz < minZ) dz = minZ - cz;
+        else if (cz > maxZ) dz = cz - maxZ;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static float cpuDepthAt(int x, int y) {
+        try {
+            int clampedX = Math.max(0, Math.min(hizCpuW - 1, x));
+            int clampedY = Math.max(0, Math.min(hizCpuH - 1, y));
+            float value = hizCpuPrev.get(clampedY * hizCpuW + clampedX);
+            if (!(value >= 0.0f && value <= 1.0f)) {
+                return 1.0f;
+            }
+            return value;
+        } catch (Throwable ignored) {
+            return 1.0f;
+        }
+    }
+
+    private static float hizLastNear = 0.05f;
+    private static float hizLastFar = 1000.0f;
+
+    private static double linearizeDepth(double nonLinear, float near, float far) {
+        if (!(nonLinear >= 0.0 && nonLinear <= 1.0)) {
+            return 1.0;
+        }
+        if (nonLinear >= 1.0) {
+            return 1.0;
+        }
+        double n = Math.max(0.001, near);
+        double f = Math.max(n + 0.001, far);
+        double linear = (2.0 * n) / (f + n - (2.0 * nonLinear - 1.0) * (f - n));
+        if (!(linear >= 0.0 && linear <= 1.0)) {
+            return 1.0;
+        }
+        return Math.min(1.0, Math.max(0.0, linear));
+    }
+
+    private static float[] extractNearFar(Matrix4f projection) {
+        float m22 = projection.m22();
+        float m32 = projection.m32();
+        float denomPlus = m22 + 1.0f;
+        float denomMinus = m22 - 1.0f;
+        if (Math.abs(denomPlus) < 1.0e-6f || Math.abs(denomMinus) < 1.0e-6f || !projection.isFinite()) {
+            return new float[]{0.05f, 1000.0f};
+        }
+        float far = m32 / denomPlus;
+        float near = m32 / denomMinus;
+        if (!(near > 0.0f) || !(far > near) || !Float.isFinite(near) || !Float.isFinite(far)) {
+            return new float[]{0.05f, 1000.0f};
+        }
+        // Clamp absurd values from orthographic or custom projections.
+        if (near < 0.01f || near > 10.0f || far < 10.0f || far > 100000.0f) {
+            return new float[]{0.05f, 1000.0f};
+        }
+        return new float[]{near, far};
+    }
+
+    private static void hizBuildFromWorld(RenderTarget source) {
+        if (!hizEnabled() || source == null || source.width <= 0 || source.height <= 0) {
+            if (!hizEnabled()) {
+                hizNoteBypass("disabled");
+            }
+            return;
+        }
+        // Never sample the multisampled depth: resolveTo() only resolves colour, so the
+        // single-sampled depth texture is stale while MSAA is active. Cull nothing instead.
+        // 2x SSAA depth is single-sampled and valid (source is the 2x scaled target).
+        if (source instanceof ScaledRenderTarget scaledSrc && scaledSrc.activeSamples() > 1) {
+            hizNoteBypass("msaa-depth");
+            hizValid = false;
+            return;
+        }
+        // No Sodium gate: the Beam Sodium hook shares this pyramid, so the build must run
+        // with Sodium present. Depth source is the world-only scaled/fastTarget single-sample
+        // depth (after resolveMsaa in finishWorldFrame); hand/HUD never touch it.
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || !(minecraft.getResourceManager() instanceof ResourceProvider resources)) {
+            return;
+        }
+        if (!ensureShaders(minecraft) || shaders == null || !shaders.hasHiZ()) {
+            if (!hizLoggedNoShaders) {
+                hizLoggedNoShaders = true;
+                ModernOPT.LOG.info("[BENCH][HIZ] copy shader unavailable, HiZ stays disabled");
+            }
+            hizNoteBypass("no-shaders");
+            hizValid = false;
+            return;
+        }
+        ensureHizCompute(resources);
+        if (hizDownsampleFailed) {
+            // Spec safe fallback: without the downsample compute, HiZ stays disabled.
+            hizNoteBypass("no-compute");
+            hizValid = false;
+            return;
+        }
+        int depthTexture = source.getDepthTextureId();
+        if (depthTexture <= 0) {
+            hizNoteBypass("no-depth");
+            hizValid = false;
+            return;
+        }
+        ensureHiZTargets(source.width, source.height);
+        if (hizPyramid == null) {
+            hizNoteBypass("no-target");
+            hizValid = false;
+            return;
+        }
+        long start = System.nanoTime();
+        try {
+            // Commit the pre-render pose (GameRenderer path: every mode, Sodium or vanilla).
+            // Without a fresh capture the depth below matches no known matrices: cull nothing
+            // instead of testing stale data. First frame after invalidate has hizValid=0 and
+            // returns before this point via the stale previous state.
+            if (!hizPoseFresh) {
+                hizNoteBypass("no-pose");
+                hizValid = false;
+                return;
+            }
+            // Near/far captured pre-render in hizCapturePose; falls back to defaults on frame one.
+            float near = hizLastNear;
+            float far = hizLastFar;
+            hizCopySrcId = depthTexture;
+            hizCopySrcW = source.width;
+            hizCopySrcH = source.height;
+            // World-only source is the scaled/fastTarget depth: always standard convention
+            // (0 near, 1 far). Iris packs own only their own depth texture (whole-window
+            // path below); reversed values never land in this target.
+            hizCopyReversed = 0.0F;
+            ShaderLibrary.beginPassState();
+            try {
+                hizPyramid.bindWriteLevel0();
+                hizCopyFboStatus = GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER);
+                ShaderLibrary.drawHiZCopy(shaders.hizCopy, depthTexture,
+                        source.width, source.height, near, far, 0.0F);
+            } finally {
+                ShaderLibrary.endPassState();
+                source.bindWrite(true);
+            }
+            hizDownsampleLevels();
+            hizDownloadToCpu();
+            // The depth just built matches the pre-render matrices: publish as previous frame.
+            hizPrevViewProj.set(hizCurViewProj);
+            hizHasPrevViewProj = true;
+            hizPrevCamX = hizCurCamX;
+            hizPrevCamY = hizCurCamY;
+            hizPrevCamZ = hizCurCamZ;
+            hizPoseFresh = false;
+            hizValid = true;
+            hizNoteBypass(hizCulled > 0 ? "culling" : "no-occlusion");
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.warn("[ModernOPT] HiZ build failed, culling nothing", throwable);
+            hizNoteBypass("build-failed");
+            hizValid = false;
+        } finally {
+            hizBuildNanos += System.nanoTime() - start;
+            hizBuildFrames++;
+            maybeLogHiz();
+        }
+    }
+
+    private static void hizBuildFromWholeWindow(RenderTarget main) {
+        if (!hizEnabled() || main == null || main.width <= 0 || main.height <= 0) {
+            if (!hizEnabled()) {
+                hizNoteBypass("disabled");
+            }
+            return;
+        }
+        // No Sodium gate: Beam Sodium hook shares this pyramid. Whole-window + Iris prefers
+        // the pack depth, else the small main depth. Never MSAA depth: the whole-window main
+        // is single-sampled.
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || !(minecraft.getResourceManager() instanceof ResourceProvider resources)) {
+            return;
+        }
+        if (shaders == null || !shaders.hasHiZ()) {
+            // ensureShaders was already checked in beginWholeWindowFrame; do not rebuild here.
+            hizNoteBypass("no-shaders");
+            hizValid = false;
+            return;
+        }
+        ensureHizCompute(resources);
+        if (hizDownsampleFailed) {
+            hizNoteBypass("no-compute");
+            hizValid = false;
+            return;
+        }
+        // Whole-window + Iris: prefer the pack depth, fallback to the small main depth.
+        // Never sample MSAA depth; the whole-window main is single-sampled.
+        // Convention follows provenance, not guesswork: reversed (1 near, 0 far) exactly
+        // when the id came from the Iris pipeline, standard otherwise. Vanilla no-pack
+        // depth and the small main depth are always standard.
+        int depthTexture = main.getDepthTextureId();
+        float depthReversed = 0.0F;
+        if (IrisCompat.isShaderPackInUse()) {
+            int irisDepth = IrisCompat.depthTextureId();
+            if (irisDepth > 0) {
+                depthTexture = irisDepth;
+                depthReversed = 1.0F;
+            }
+        }
+        if (depthTexture <= 0) {
+            hizNoteBypass("no-depth");
+            hizValid = false;
+            return;
+        }
+        ensureHiZTargets(main.width, main.height);
+        if (hizPyramid == null) {
+            hizNoteBypass("no-target");
+            hizValid = false;
+            return;
+        }
+        long start = System.nanoTime();
+        try {
+            // Same freshness gate as the world-only path: depth without a pre-render pose
+            // from this frame must never validate.
+            if (!hizPoseFresh) {
+                hizNoteBypass("no-pose");
+                hizValid = false;
+                return;
+            }
+            float near = hizLastNear;
+            float far = hizLastFar;
+            hizCopySrcId = depthTexture;
+            hizCopySrcW = main.width;
+            hizCopySrcH = main.height;
+            hizCopyReversed = depthReversed;
+            ShaderLibrary.beginPassState();
+            try {
+                hizPyramid.bindWriteLevel0();
+                hizCopyFboStatus = GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER);
+                ShaderLibrary.drawHiZCopy(shaders.hizCopy, depthTexture,
+                        main.width, main.height, near, far, depthReversed);
+            } finally {
+                ShaderLibrary.endPassState();
+                main.bindWrite(true);
+            }
+            hizDownsampleLevels();
+            hizDownloadToCpu();
+            hizPrevViewProj.set(hizCurViewProj);
+            hizHasPrevViewProj = true;
+            hizPrevCamX = hizCurCamX;
+            hizPrevCamY = hizCurCamY;
+            hizPrevCamZ = hizCurCamZ;
+            hizPoseFresh = false;
+            hizValid = true;
+            hizNoteBypass(hizCulled > 0 ? "culling" : "no-occlusion");
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.warn("[ModernOPT] HiZ whole-window build failed, culling nothing", throwable);
+            hizNoteBypass("build-failed");
+            hizValid = false;
+        } finally {
+            hizBuildNanos += System.nanoTime() - start;
+            hizBuildFrames++;
+            maybeLogHiz();
+        }
+    }
+
+    private static void hizDownsampleLevels() {
+        // Dispatch count is observed by the one-shot [BENCH][HIZ-COPY] line: it proves the
+        // max-pyramid was actually built. The only silent-skip-yet-valid paths are the two
+        // early-outs below (missing compute program or <2 levels); both leave dispatches=0
+        // while the build still reports valid=true, which the log line then exposes.
+        hizCopyDispatches = 0;
+        if (hizPyramid == null || hizDownsample == null) {
+            return;
+        }
+        int levels = hizPyramid.getLevels();
+        if (levels < 2) {
+            return;
+        }
+        hizDownsample.bind();
+        try {
+            for (int dstLevel = 1; dstLevel < levels; dstLevel++) {
+                int srcLevel = dstLevel - 1;
+                hizPyramid.bindImageLevel(srcLevel, 0, false);
+                hizPyramid.bindImageLevel(dstLevel, 1, true);
+                hizDownsample.setIVec2("SrcSize",
+                        hizPyramid.mipWidth(srcLevel), hizPyramid.mipHeight(srcLevel));
+                hizDownsample.setIVec2("DstSize",
+                        hizPyramid.mipWidth(dstLevel), hizPyramid.mipHeight(dstLevel));
+                int groupsX = (hizPyramid.mipWidth(dstLevel) + 7) / 8;
+                int groupsY = (hizPyramid.mipHeight(dstLevel) + 7) / 8;
+                GL43.glDispatchCompute(groupsX, groupsY, 1);
+                hizCopyDispatches++;
+                GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
+                        | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+            }
+        } finally {
+            hizDownsample.unbind();
+            HiZTerrainPyramid.unbindImage(0);
+            HiZTerrainPyramid.unbindImage(1);
+        }
+    }
+
+    private static void hizDownloadToCpu() {
+        if (hizPyramid == null) {
+            return;
+        }
+        // GPU-only hot path: the compute pyramid already holds the max filter, so read one
+        // small mip directly instead of the full level 0 + a CPU 4x4 loop. Mip 2 (when it
+        // exists) covers exactly the old 4x4 blocks at ~1/16th of the sync bytes. The buffer
+        // is reused across frames so there is no per-frame allocateDirect.
+        int levels = hizPyramid.getLevels();
+        int readLevel = Math.min(2, Math.max(0, levels - 1));
+        int cpuW = hizPyramid.mipWidth(readLevel);
+        int cpuH = hizPyramid.mipHeight(readLevel);
+        int tex = hizPyramid.getTexture();
+        int prevActive = GlStateManager._getActiveTexture();
+        int prevBinding = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
+        try {
+            GlStateManager._bindTexture(tex);
+            int count = cpuW * cpuH;
+            java.nio.FloatBuffer target = hizCpuPrev;
+            if (target == null || target.capacity() != count
+                    || hizCpuW != cpuW || hizCpuH != cpuH) {
+                target = java.nio.ByteBuffer.allocateDirect(count * 4)
+                        .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+            } else {
+                target.clear();
+            }
+            GL11C.glGetTexImage(GL11C.GL_TEXTURE_2D, readLevel,
+                    GL11C.GL_RED, GL11C.GL_FLOAT, target);
+            // Sanitize in place: NaN/Inf/out-of-range must read as far (1.0), never poison tests.
+            // Min/max/mean/sky-fraction are gathered in this same pass (no extra loop) for the
+            // one-shot [BENCH][HIZ-COPY] line: a blank copy (all 1.0) vs a sampling bug look
+            // identical in per-section traces, but the mip stats tell them apart.
+            float cMin = Float.POSITIVE_INFINITY;
+            float cMax = Float.NEGATIVE_INFINITY;
+            double cSum = 0.0;
+            int cSky = 0;
+            for (int i = 0; i < count; i++) {
+                float v = target.get(i);
+                if (!(v >= 0.0f && v <= 1.0f)) {
+                    v = 1.0f;
+                    target.put(i, v);
+                }
+                if (v < cMin) {
+                    cMin = v;
+                }
+                if (v > cMax) {
+                    cMax = v;
+                }
+                cSum += v;
+                if (v >= 1.0f) {
+                    cSky++;
+                }
+            }
+            target.rewind();
+            hizCpuPrev = target;
+            hizCpuW = cpuW;
+            hizCpuH = cpuH;
+            hizMaybeLogCopy(count, cMin, cMax, cSum, cSky, readLevel, cpuW, cpuH);
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.warn("[ModernOPT] HiZ readback failed, culling nothing", throwable);
+            hizValid = false;
+        } finally {
+            try {
+                GlStateManager._bindTexture(prevBinding);
+                GlStateManager._activeTexture(prevActive);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * One-shot copy diagnostics, first valid build per process. Proves the linearize-copy quad
+     * and the downsample dispatches actually executed: {@code dispatches} is the number of
+     * compute levels dispatched this build (0 with a valid pyramid means the pyramid was
+     * never max-filtered), {@code fbo} is the copy framebuffer status, and the min/max/mean/
+     * sky-fraction describe the downloaded mip itself. A wall-filling view with min = max =
+     * 1.0 means the copy is blank (quad never ran / wrong source id / FBO incomplete);
+     * per-section traces alone cannot distinguish that from a sampling bug. Never throws.
+     */
+    private static void hizMaybeLogCopy(int count, float min, float max, double sum, int sky,
+            int readLevel, int cpuW, int cpuH) {
+        try {
+            if (hizCopyLogged) {
+                return;
+            }
+            hizCopyLogged = true;
+            double mean = count == 0 ? Double.NaN : sum / count;
+            double skyFrac = count == 0 ? Double.NaN : (double) sky / count;
+            ModernOPT.LOG.info("[BENCH][HIZ-COPY] src={} srcSize={}x{} fbo=0x{} dispatches={}"
+                            + " readMip={} cpu={}x{} rev={} min={} max={} mean={} skyFrac={}",
+                    hizCopySrcId, hizCopySrcW, hizCopySrcH,
+                    Integer.toHexString(hizCopyFboStatus), hizCopyDispatches,
+                    readLevel, cpuW, cpuH, hizCopyReversed > 0.5F ? 1 : 0,
+                    String.format(java.util.Locale.ROOT, "%.4f", min),
+                    String.format(java.util.Locale.ROOT, "%.4f", max),
+                    String.format(java.util.Locale.ROOT, "%.4f", mean),
+                    String.format(java.util.Locale.ROOT, "%.4f", skyFrac));
+        } catch (Throwable ignored) {
+            // Logging must never break a build.
+        }
+    }
+
+    private static void maybeLogHiz() {
+        if (!Boolean.getBoolean("modernopt.bench")) {
+            return;
+        }
+        // Functional log: tested/culled/buildMs + bypass reason. First build plus every 240th
+        // (aligned with GL debug cadence). No GpuProfiler SECTIONS change.
+        if (hizBuildFrames != 1 && hizBuildFrames % 240 != 0) {
+            return;
+        }
+        double buildMs = hizBuildFrames == 0 ? 0.0 : (hizBuildNanos / 1_000_000.0) / hizBuildFrames;
+        ModernOPT.LOG.info("[BENCH][HIZ] tested={} culled={} buildMs={} valid={} cpu={}x{} bypass={}"
+                        + " rejShadow={} rejName={} rejDisabled={} rejInvalid={} rejNoCpu={} rejNoPrev={}"
+                        + " rejNoPyramid={} rejNonFinite={} drawnNear={} drawnSkyfar={} drawnVisible={}",
+                hizTested, hizCulled, String.format("%.3f", buildMs), hizValid, hizCpuW, hizCpuH,
+                hizBypassReason,
+                hizRejShadow, hizRejName, hizRejDisabled, hizRejInvalid, hizRejNoCpu, hizRejNoPrev,
+                hizRejNoPyramid, hizRejNonFinite, hizDrawnNear, hizDrawnSkyfar, hizDrawnVisible);
+        hizLastLogTested = hizTested;
+        hizLastLogCulled = hizCulled;
+    }
+
     
 
     private static void reconstructMsr2(RenderTarget main, RenderTarget source) {
@@ -2980,15 +4319,9 @@ public final class RenderPipeline {
                 if (sourceWidth == outWidth && sourceHeight == outHeight) {
                     // Exact 1:1: MSR2's edge-aware CAS present is slightly closer to native
                     // than a plain copy and costs nothing extra.
-                    library.msrSpatial.setSampler("TemporalColor", sourceTexture);
-                    library.msrSpatial.setSampler("DepthTexture", depthTexture);
-                    setUniform2f(library.msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
-                    setUniform1f(library.msrSpatial, "Sharpness", cachedMsrSharpness / 100.0F);
-                    setUniform1f(library.msrSpatial, "EdgeAwareStrength", cachedMsrEdgeAware ? 1.0F : 0.0F);
-                    setUniform1f(library.msrSpatial, "DepthEdgeThreshold", (float) cachedMsrDepthThreshold);
-                    library.msrSpatial.apply();
-                    drawFullscreenQuad();
-                    library.msrSpatial.clear();
+                    drawMsrSpatialSingle(library.msrSpatial, sourceTexture, depthTexture,
+                            sourceWidth, sourceHeight, cachedMsrSharpness / 100.0F,
+                            cachedMsrEdgeAware, (float) cachedMsrDepthThreshold);
                 } else {
                     // 90-99 %: the 5-tap MSR2 spatial shader averages source texels and loses
                     // ~28 % of native sharpness here. Use the same Lanczos-2 kernel as FSR1's
@@ -2996,11 +4329,11 @@ public final class RenderPipeline {
                     // measured 95 %: sharpness ratio ~0.95 vs ~0.72 before.
                     if (ModernOptSettings.msr2Lanczos() && library.hasLanczos()) {
                         float radius = ModernOptSettings.msr2Lanczos3() ? 3.0F : 2.0F;
-                        ShaderLibrary.drawLanczos(library.lanczos, sourceTexture,
+                        drawLanczosSingle(library.lanczos, sourceTexture,
                                 source.getDepthTextureId(), sourceWidth, sourceHeight,
                                 outWidth, outHeight, radius, true);
                     } else {
-                        ShaderLibrary.draw(library.bilinear, sourceTexture, sourceWidth, sourceHeight,
+                        drawFilterSingle(library.bilinear, sourceTexture, sourceWidth, sourceHeight,
                                 outWidth, outHeight, 0.0F, 0.0F);
                     }
                 }
@@ -3037,7 +4370,7 @@ public final class RenderPipeline {
                 // frame at its unjittered positions: shift the source sampling by the jitter
                 // offset, exactly like the Lanczos kernel does inside the compute pass.
                 setUniform2f(library.easu, "Jitter", jitterX, jitterY);
-                ShaderLibrary.draw(library.easu, sourceTexture, sourceWidth, sourceHeight,
+                drawFilterSingle(library.easu, sourceTexture, sourceWidth, sourceHeight,
                         outWidth, outHeight, 0.0F, 0.0F);
             } finally {
                 ShaderLibrary.endPassState();
@@ -3057,7 +4390,7 @@ public final class RenderPipeline {
             try {
                 msr2CurrentColor.bindWrite(true);
                 float radius = ModernOptSettings.msr2Lanczos3() ? 3.0F : 2.0F;
-                ShaderLibrary.drawLanczos(library.lanczos, sourceTexture, depthTexture,
+                drawLanczosSingle(library.lanczos, sourceTexture, depthTexture,
                         sourceWidth, sourceHeight, outWidth, outHeight, radius, true,
                         jitterX, jitterY);
             } finally {
@@ -3100,22 +4433,16 @@ public final class RenderPipeline {
                 int outW = outWidth;
                 int outH = outHeight;
                 if (cachedMsrSharpness > 0) {
-                    ShaderLibrary.draw(library.rcas, temporalColor, outW, outH, outW, outH,
+                    drawFilterSingle(library.rcas, temporalColor, outW, outH, outW, outH,
                             cachedMsrSharpness / 100.0F, 0.0F);
                 } else {
-                    ShaderLibrary.draw(library.bilinear, temporalColor, outW, outH, outW, outH,
+                    drawFilterSingle(library.bilinear, temporalColor, outW, outH, outW, outH,
                             0.0F, 0.0F);
                 }
             } else {
-                library.msrSpatial.setSampler("TemporalColor", temporalColor);
-                library.msrSpatial.setSampler("DepthTexture", depthTexture);
-                setUniform2f(library.msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
-                setUniform1f(library.msrSpatial, "Sharpness", cachedMsrSharpness / 100.0F);
-                setUniform1f(library.msrSpatial, "EdgeAwareStrength", cachedMsrEdgeAware ? 1.0F : 0.0F);
-                setUniform1f(library.msrSpatial, "DepthEdgeThreshold", (float) cachedMsrDepthThreshold);
-                library.msrSpatial.apply();
-                drawFullscreenQuad();
-                library.msrSpatial.clear();
+                drawMsrSpatialSingle(library.msrSpatial, temporalColor, depthTexture,
+                        sourceWidth, sourceHeight, cachedMsrSharpness / 100.0F,
+                        cachedMsrEdgeAware, (float) cachedMsrDepthThreshold);
             }
         } finally {
             ShaderLibrary.endPassState();

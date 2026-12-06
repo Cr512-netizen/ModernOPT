@@ -45,13 +45,30 @@ vec3 withUi(vec3 color, vec2 uv) {
     return color;
 }
 
+// Minimum of a 2x2 depth neighbourhood. Depth is 0 at the near plane and 1
+// at the far plane/sky, so the minimum favours the foreground. A single tap on
+// a silhouette edge may land on the background while the pixel is mostly
+// foreground (or vice versa), smearing the wrong layer across the edge;
+// dilation confines the error to a ~1px foreground dilation instead. Sky
+// (~1.0, the maximum) is naturally ignored unless every tap is sky, in which
+// case the caller's validity check still rejects it. No new uniforms: the
+// texel size comes from textureSize().
+float dilatedDepth(sampler2D depthSource, vec2 uv) {
+    vec2 texel = 1.0 / vec2(textureSize(depthSource, 0));
+    float d0 = texture(depthSource, uv).r;
+    float d1 = texture(depthSource, clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)).r;
+    float d2 = texture(depthSource, clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)).r;
+    float d3 = texture(depthSource, clamp(uv + texel, 0.0, 1.0)).r;
+    return min(min(d0, d1), min(d2, d3));
+}
+
 // Projects a source pixel into the target camera and returns the colour. The
 // source depth at the same screen position is an approximation of the target
 // depth; it is exact for rotation and close enough for the small translation
 // between two real frames.
 vec4 reproject(sampler2D colorSource, sampler2D depthSource, mat4 sourceInverseVP,
         vec2 uv, vec2 motion, float motionScale, float depthThreshold, out float confidence) {
-    float depth = texture(depthSource, uv).r;
+    float depth = dilatedDepth(depthSource, uv);
     confidence = 0.0;
     if (depth <= 0.000001 || depth >= 0.999999) {
         return vec4(0.0);
@@ -72,7 +89,9 @@ vec4 reproject(sampler2D colorSource, sampler2D depthSource, mat4 sourceInverseV
         return vec4(0.0);
     }
 
-    float targetDepth = texture(depthSource, clamp(targetUv, 0.0, 1.0)).r;
+    // Dilated target tap: a lone background texel inside a mostly-foreground
+    // footprint must not veto an otherwise consistent reprojection.
+    float targetDepth = dilatedDepth(depthSource, clamp(targetUv, 0.0, 1.0));
     float tolerance = max(0.002, depthThreshold * max(depth * depth, 0.01));
     if (targetDepth <= 0.000001 || targetDepth >= 0.999999
             || abs(targetDepth - depth) > tolerance * 4.0) {
@@ -101,7 +120,24 @@ void main() {
     float t = clamp(Params.z, 0.0, 1.0);
     vec4 motionSample = texture(Motion, uv);
     vec2 motion = motionSample.xy * Valid.x * step(0.5, motionSample.z);
-    vec3 fallback = mix(texture(PrevColor, uv).rgb, texture(CurColor, uv).rgb, t);
+    vec3 prevRgb = texture(PrevColor, uv).rgb;
+    vec3 curRgb = texture(CurColor, uv).rgb;
+    vec3 fallback = mix(prevRgb, curRgb, t);
+    // Clamp chroma excursion on the disocclusion fallback: blending two
+    // unrelated hues (e.g. red foreground over blue background) invents a
+    // fringe colour present in neither source. Limit the blend's chroma to the
+    // stronger of the two sources' chroma; luma still interpolates normally.
+    // When the sources agree this is a no-op.
+    {
+        vec3 lumaWeights = vec3(0.299, 0.587, 0.114);
+        vec3 chromaM = fallback - dot(fallback, lumaWeights);
+        float chromaLen = length(chromaM);
+        float chromaMax = max(length(prevRgb - dot(prevRgb, lumaWeights)),
+                length(curRgb - dot(curRgb, lumaWeights)));
+        if (chromaLen > chromaMax && chromaLen > 1.0e-6) {
+            fallback = dot(fallback, lumaWeights) + chromaM * (chromaMax / chromaLen);
+        }
+    }
     float scale = max(Params.w, 1.0);
 
     float currentConfidence;
@@ -126,6 +162,9 @@ void main() {
     // Compare it with the clean world: pixels that differ are the interface and
     // the hand, and those are kept at the current real-frame rate rather than
     // being interpolated. This avoids ghosted text and a warped viewmodel.
+    // NOTE: no temporal hysteresis on uiMask on purpose -- this is a single
+    // pass with no previous-mask history, so hysteresis would need a new
+    // target/uniform; the smoothstep band above already debounces flicker.
     vec3 finalFrame = texture(Ui, uv).rgb;
     vec3 cleanWorld = texture(Viewmodel, uv).rgb;
     float uiDifference = max(max(abs(finalFrame.r - cleanWorld.r),

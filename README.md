@@ -54,7 +54,7 @@ Shader packs and the optional video-settings integration are supported but not r
   stay at the real-frame rate; Bilinear keeps the fast whole-window path, while FSR 1, MSR2,
   Nearest and SMAA use the world-only path so generated frames match the reconstruction filter.
   Turning whole-window off gives a native HUD/hand at extra cost. Generation is forced off below
-  40 real FPS and stays
+  35 real FPS and stays
   off when the base rate is too close to the refresh for a full extra frame. Sodium Extra, F3
   and the ModernOPT overlay show the generated rate by default; turn off **Show generated FPS**
   to see the real game rate instead.
@@ -68,15 +68,17 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.16** - the first-person hand is now part of the scaled world by default, so shader-pack
-lighting and post effects apply to it; the HUD stays native in the MSR2/SMAA split path. Added
-a **Native hand** toggle (default off) and benchmark `!nativehand` / `!scaledhand` overrides.
-Measured with a native HUD: 50% MSR2 201.1 vs 201.3 FPS, 50% Bilinear+SMAA 209.2 vs 209.5,
-25% 257.6 vs 256.4 - the hand pass is not a throughput bottleneck, but the scaled hand gets the
-pack effects. The 0.9.15 benchmark scale pin and 0.9.14 MSR2 91-99% Lanczos fix remain.
+**0.9.17** - frame generation minimum lowered to 35 real FPS (setting now honoured instead
+of a hardcoded 40) plus conservative quality fixes: depth-dilated silhouette test and fallback
+chroma clamp, verified ghost-free at 165.7→331.4 FPS. Also adds experimental HiZ terrain culling
+and multi-draw-indirect batching, both default off and measured FPS-neutral: HiZ proven correct
+(`culled=11` behind a dirt wall, no holes, 3 real bugs fixed incl. reversed Iris depth) but
+Sodium pre-culls the same sections and the shadow pass is uncullable, so no gain in tested
+scenes; MDI-1 is engaged (GL43) and pixel-identical with ±0 FPS. Benchmark harness gains
+`!yaw`, `!hiz`/`!nohiz`, `!multidi`/`!nomultidi` and `!hizbox`/`!chunkreload` audit suffixes.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.16).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.17).
 
 ## License
 

@@ -17,6 +17,14 @@ import net.minecraft.server.packs.resources.ResourceProvider;
 import com.mojang.blaze3d.shaders.Uniform;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.ARBMultiDrawIndirect;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL13C;
+import org.lwjgl.opengl.GL15C;
+import org.lwjgl.opengl.GL20C;
+import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL40C;
+import org.lwjgl.opengl.GL43C;
 
 import java.io.IOException;
 
@@ -51,13 +59,16 @@ public final class ShaderLibrary {
     public final ShaderInstance frameGen;
     /** Copies scene depth into the filterable history target. */
     public final ShaderInstance frameGenDepth;
+    /** HiZ depth linearize copy (R32F max pyramid level 0). Null when compilation failed. */
+    public final ShaderInstance hizCopy;
 
     private ShaderLibrary(ShaderInstance bilinear, ShaderInstance nearest,
                           ShaderInstance box, ShaderInstance fxaa, ShaderInstance easu, ShaderInstance rcas,
                           ShaderInstance blit, ShaderInstance lanczos,
                           ShaderInstance msrSpatial, ShaderInstance smaaEdge,
                           ShaderInstance smaaBlend, ShaderInstance smaaNeighborhood,
-                          ShaderInstance frameGen, ShaderInstance frameGenDepth) {
+                          ShaderInstance frameGen, ShaderInstance frameGenDepth,
+                          ShaderInstance hizCopy) {
         this.bilinear = bilinear;
         this.nearest = nearest;
         this.box = box;
@@ -72,6 +83,7 @@ public final class ShaderLibrary {
         this.smaaNeighborhood = smaaNeighborhood;
         this.frameGen = frameGen;
         this.frameGenDepth = frameGenDepth;
+        this.hizCopy = hizCopy;
     }
 
     public static ShaderLibrary load(ResourceProvider resources) throws IOException {
@@ -141,6 +153,16 @@ public final class ShaderLibrary {
             }
         }
 
+        // HiZ depth copy is optional: a failure must leave every other mode working.
+        // Like Lanczos/MSR2 spatial, HiZ stays disabled when this does not compile.
+        ShaderInstance hizCopy = null;
+        try {
+            hizCopy = create(resources, "hiz_copy");
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.error("[ModernOPT] HiZ copy shader failed to compile; HiZ will be unavailable",
+                    throwable);
+        }
+
         return new ShaderLibrary(
                 create(resources, "bilinear"),
                 create(resources, "nearest"),
@@ -155,7 +177,8 @@ public final class ShaderLibrary {
                 smaaBlend,
                 smaaNeighborhood,
                 frameGen,
-                frameGenDepth);
+                frameGenDepth,
+                hizCopy);
     }
 
     private static ShaderInstance create(ResourceProvider resources, String name) throws IOException {
@@ -192,6 +215,9 @@ public final class ShaderLibrary {
         if (this.frameGenDepth != null) {
             this.frameGenDepth.close();
         }
+        if (this.hizCopy != null) {
+            this.hizCopy.close();
+        }
     }
 
     /** True when MSR2 shaders are available. */
@@ -216,6 +242,11 @@ public final class ShaderLibrary {
         return isProgram(this.frameGen) && isProgram(this.frameGenDepth);
     }
 
+    /** True when the HiZ depth copy pass is linked. */
+    public boolean hasHiZ() {
+        return isProgram(this.hizCopy);
+    }
+
     /**
      * True when every pass still owns a linked GL program. Vanilla closes all shader programs on
      * a resource reload (F3+T), so the library is rebuilt when this returns {@code false}.
@@ -232,6 +263,242 @@ public final class ShaderLibrary {
 
     private static boolean isProgram(@Nullable ShaderInstance shader) {
         return shader != null && shader.getId() != -1 && org.lwjgl.opengl.GL20C.glIsProgram(shader.getId());
+    }
+
+    // TODO merge: private MDI quad submitter duplicated here so this class compiles without
+    // DeepSeek's IndirectBatcher (which may not exist yet). If/when IndirectBatcher lands,
+    // replace tryDrawMdiQuad with the shared batcher.
+    private static int mdiVao;
+    private static int mdiVbo;
+    private static int mdiIndirect;
+    private static boolean mdiReady;
+    private static volatile java.lang.reflect.Method multiDiMethod;
+    private static volatile boolean multiDiLookupDone;
+    private static boolean mdiEngagedLogged;
+    private static boolean mdiFallbackLogged;
+
+    private static void logMdiEngagedOnce(boolean core43, int program) {
+        try {
+            if (mdiEngagedLogged) {
+                return;
+            }
+            mdiEngagedLogged = true;
+            ModernOPT.LOG.info("[BENCH][MDI] indirect engaged ({} program {})",
+                    core43 ? "GL43" : "ARB", program);
+        } catch (Throwable ignored) {
+            // Observability only; never throw.
+        }
+    }
+
+    private static void logMdiFallbackOnce(String reason) {
+        try {
+            if (mdiFallbackLogged) {
+                return;
+            }
+            mdiFallbackLogged = true;
+            ModernOPT.LOG.info("[BENCH][MDI] direct fallback reason={}", reason);
+        } catch (Throwable ignored) {
+            // Observability only; never throw.
+        }
+    }
+
+    /**
+     * Reflective read of {@code ModernOptSettings.multiDiEnabled()}. Returns {@code false} when
+     * HY4 has not added the flag yet, so this class compiles and runs either way.
+     */
+    private static boolean multiDiEnabledReflective() {
+        try {
+            java.lang.reflect.Method method = multiDiMethod;
+            if (method == null) {
+                if (multiDiLookupDone) {
+                    return false;
+                }
+                try {
+                    method = ModernOptSettings.class.getMethod("multiDiEnabled");
+                } catch (NoSuchMethodException missing) {
+                    multiDiLookupDone = true;
+                    return false;
+                }
+                multiDiMethod = method;
+                multiDiLookupDone = true;
+            }
+            return Boolean.TRUE.equals(method.invoke(null));
+        } catch (NoSuchMethodError missing) {
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** True when the driver exposes the multi-draw-indirect entry point (core 4.3 or ARB). */
+    private static boolean mdiCapsPresent() {
+        try {
+            org.lwjgl.opengl.GLCapabilities caps = org.lwjgl.opengl.GL.getCapabilities();
+            if (caps == null) {
+                return false;
+            }
+            try {
+                if (caps.OpenGL43) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+                // Fall through to the ARB flag.
+            }
+            try {
+                return caps.GL_ARB_multi_draw_indirect;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Lazily creates the private BLIT_SCREEN quad (two triangles over {@code 0..1}, matching the
+     * direct path's quad triangulation) plus a one-command indirect buffer.
+     */
+    private static void ensureMdiBuffers() {
+        if (mdiReady
+                && GL30C.glIsVertexArray(mdiVao)
+                && GL15C.glIsBuffer(mdiVbo)
+                && GL15C.glIsBuffer(mdiIndirect)) {
+            return;
+        }
+        mdiReady = false;
+        int vao = GL30C.glGenVertexArrays();
+        int vbo = GL15C.glGenBuffers();
+        int indirect = GL15C.glGenBuffers();
+        if (vao == 0 || vbo == 0 || indirect == 0) {
+            throw new IllegalStateException("MDI quad objects failed to allocate");
+        }
+        int prevVao = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
+        int prevArray = GL11C.glGetInteger(GL15C.GL_ARRAY_BUFFER_BINDING);
+        int prevIndirect = GL11C.glGetInteger(GL40C.GL_DRAW_INDIRECT_BUFFER_BINDING);
+        try {
+            java.nio.FloatBuffer verts = org.lwjgl.BufferUtils.createFloatBuffer(18);
+            verts.put(new float[]{
+                    0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 1.0F, 0.0F,
+                    1.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F});
+            verts.flip();
+            // DrawArraysIndirectCommand: count=6, instanceCount=1, first=0, baseInstance=0.
+            java.nio.IntBuffer command = org.lwjgl.BufferUtils.createIntBuffer(4);
+            command.put(new int[]{6, 1, 0, 0});
+            command.flip();
+            GL30C.glBindVertexArray(vao);
+            GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, vbo);
+            GL15C.glBufferData(GL15C.GL_ARRAY_BUFFER, verts, GL15C.GL_STATIC_DRAW);
+            GL20C.glEnableVertexAttribArray(0);
+            GL20C.glVertexAttribPointer(0, 3, GL11C.GL_FLOAT, false, 3 * Float.BYTES, 0L);
+            GL15C.glBindBuffer(GL40C.GL_DRAW_INDIRECT_BUFFER, indirect);
+            GL15C.glBufferData(GL40C.GL_DRAW_INDIRECT_BUFFER, command, GL15C.GL_STATIC_DRAW);
+        } finally {
+            GL30C.glBindVertexArray(prevVao);
+            GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, prevArray);
+            GL15C.glBindBuffer(GL40C.GL_DRAW_INDIRECT_BUFFER, prevIndirect);
+        }
+        mdiVao = vao;
+        mdiVbo = vbo;
+        mdiIndirect = indirect;
+        mdiReady = true;
+    }
+
+    /**
+     * Submits the full-screen quad with {@code glMultiDrawArraysIndirect} (one command).
+     * The caller must have applied its shader; this only replaces the
+     * BufferBuilder+BufferUploader submit. Returns {@code false} when the indirect path is
+     * unavailable so the caller falls back to the exact direct path. Never throws.
+     */
+    private static boolean tryDrawMdiQuad(ShaderInstance shader) {
+        int prevVao = 0;
+        int prevArray = 0;
+        int prevIndirect = 0;
+        int prevActive = 0;
+        boolean haveState = false;
+        boolean core43ForLog = false;
+        int programForLog = -1;
+        try {
+            if (shader == null) {
+                logMdiFallbackOnce("exception");
+                return false;
+            }
+            if (!multiDiEnabledReflective()) {
+                logMdiFallbackOnce("disabled");
+                return false;
+            }
+            if (!mdiCapsPresent()) {
+                logMdiFallbackOnce("caps");
+                return false;
+            }
+            prevVao = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
+            prevArray = GL11C.glGetInteger(GL15C.GL_ARRAY_BUFFER_BINDING);
+            prevIndirect = GL11C.glGetInteger(GL40C.GL_DRAW_INDIRECT_BUFFER_BINDING);
+            prevActive = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
+            haveState = true;
+            try {
+                ensureMdiBuffers();
+            } catch (Throwable ignored) {
+                logMdiFallbackOnce("alloc");
+                return false;
+            }
+            GL30C.glBindVertexArray(mdiVao);
+            int position = GL20C.glGetAttribLocation(shader.getId(), "Position");
+            if (position < 0) {
+                logMdiFallbackOnce("attrib");
+                return false;
+            }
+            if (position != 0) {
+                GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, mdiVbo);
+                GL20C.glEnableVertexAttribArray(position);
+                GL20C.glVertexAttribPointer(position, 3, GL11C.GL_FLOAT, false, 3 * Float.BYTES, 0L);
+            }
+            GL15C.glBindBuffer(GL40C.GL_DRAW_INDIRECT_BUFFER, mdiIndirect);
+            boolean core43 = false;
+            try {
+                core43 = org.lwjgl.opengl.GL.getCapabilities().OpenGL43;
+            } catch (Throwable ignored) {
+                // Use the ARB entry point below.
+            }
+            if (core43) {
+                GL43C.glMultiDrawArraysIndirect(GL11C.GL_TRIANGLES, 0L, 1, 0);
+            } else {
+                ARBMultiDrawIndirect.glMultiDrawArraysIndirect(GL11C.GL_TRIANGLES, 0L, 1, 0);
+            }
+            core43ForLog = core43;
+            try {
+                programForLog = shader.getId();
+            } catch (Throwable ignored) {
+                programForLog = -1;
+            }
+            logMdiEngagedOnce(core43ForLog, programForLog);
+            return true;
+        } catch (Throwable ignored) {
+            logMdiFallbackOnce("exception");
+            return false;
+        } finally {
+            if (haveState) {
+                try {
+                    GL30C.glBindVertexArray(prevVao);
+                } catch (Throwable ignored) {
+                    // Restore best-effort; the caller falls back to the direct path.
+                }
+                try {
+                    GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, prevArray);
+                } catch (Throwable ignored) {
+                    // Restore best-effort; the caller falls back to the direct path.
+                }
+                try {
+                    GL15C.glBindBuffer(GL40C.GL_DRAW_INDIRECT_BUFFER, prevIndirect);
+                } catch (Throwable ignored) {
+                    // Restore best-effort; the caller falls back to the direct path.
+                }
+                try {
+                    GlStateManager._activeTexture(prevActive);
+                } catch (Throwable ignored) {
+                    // Restore best-effort; the caller falls back to the direct path.
+                }
+            }
+        }
     }
 
     /**
@@ -267,13 +534,15 @@ public final class ShaderLibrary {
 
         shader.apply();
 
-        BufferBuilder buffer = RenderSystem.renderThreadTesselator()
-                .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
-        buffer.addVertex(0.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 1.0F, 0.0F);
-        buffer.addVertex(0.0F, 1.0F, 0.0F);
-        BufferUploader.draw(buffer.buildOrThrow());
+        if (!tryDrawMdiQuad(shader)) {
+            BufferBuilder buffer = RenderSystem.renderThreadTesselator()
+                    .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
+            buffer.addVertex(0.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 1.0F, 0.0F);
+            buffer.addVertex(0.0F, 1.0F, 0.0F);
+            BufferUploader.draw(buffer.buildOrThrow());
+        }
 
         shader.clear();
     }
@@ -324,13 +593,15 @@ public final class ShaderLibrary {
 
         shader.apply();
 
-        BufferBuilder buffer = RenderSystem.renderThreadTesselator()
-                .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
-        buffer.addVertex(0.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 1.0F, 0.0F);
-        buffer.addVertex(0.0F, 1.0F, 0.0F);
-        BufferUploader.draw(buffer.buildOrThrow());
+        if (!tryDrawMdiQuad(shader)) {
+            BufferBuilder buffer = RenderSystem.renderThreadTesselator()
+                    .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
+            buffer.addVertex(0.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 1.0F, 0.0F);
+            buffer.addVertex(0.0F, 1.0F, 0.0F);
+            BufferUploader.draw(buffer.buildOrThrow());
+        }
 
         shader.clear();
     }
@@ -343,6 +614,45 @@ public final class ShaderLibrary {
                                 int outputWidth, int outputHeight) {
         RenderSystem.assertOnRenderThread();
         shader.setSampler("Source", source);
+        shader.apply();
+
+        if (!tryDrawMdiQuad(shader)) {
+            BufferBuilder buffer = RenderSystem.renderThreadTesselator()
+                    .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
+            buffer.addVertex(0.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 1.0F, 0.0F);
+            buffer.addVertex(0.0F, 1.0F, 0.0F);
+            BufferUploader.draw(buffer.buildOrThrow());
+        }
+
+        shader.clear();
+    }
+
+    /**
+     * HiZ depth linearize copy: scene depth (non-linear 0..1) to linear 0..1 R32F.
+     * NaN/Inf and sky (1.0) map to 1.0. Alpha stays 1.0.
+     *
+     * @param depthReversed 1.0 when the source uses reversed depth (Iris pack texture:
+     *                      1 near, 0 far); 0.0 for standard world-target depth (0 near).
+     *                      The shader normalizes to standard before linearizing, so both
+     *                      conventions produce the same max-pyramid.
+     */
+    public static void drawHiZCopy(ShaderInstance shader, int depthTexture,
+                                   int sourceWidth, int sourceHeight,
+                                   float near, float far, float depthReversed) {
+        RenderSystem.assertOnRenderThread();
+
+        shader.setSampler("InputSampler", depthTexture);
+        Uniform nearFar = shader.getUniform("NearFar");
+        if (nearFar != null) {
+            nearFar.set(near, far);
+        }
+        Uniform reversed = shader.getUniform("DepthReversed");
+        if (reversed != null) {
+            reversed.set(depthReversed);
+        }
+
         shader.apply();
 
         BufferBuilder buffer = RenderSystem.renderThreadTesselator()
@@ -400,13 +710,15 @@ public final class ShaderLibrary {
 
         shader.apply();
 
-        BufferBuilder buffer = RenderSystem.renderThreadTesselator()
-                .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
-        buffer.addVertex(0.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 0.0F, 0.0F);
-        buffer.addVertex(1.0F, 1.0F, 0.0F);
-        buffer.addVertex(0.0F, 1.0F, 0.0F);
-        BufferUploader.draw(buffer.buildOrThrow());
+        if (!tryDrawMdiQuad(shader)) {
+            BufferBuilder buffer = RenderSystem.renderThreadTesselator()
+                    .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
+            buffer.addVertex(0.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 0.0F, 0.0F);
+            buffer.addVertex(1.0F, 1.0F, 0.0F);
+            buffer.addVertex(0.0F, 1.0F, 0.0F);
+            BufferUploader.draw(buffer.buildOrThrow());
+        }
 
         shader.clear();
     }

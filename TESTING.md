@@ -72,6 +72,7 @@ State suffixes used by the harness:
 | `!dynamicshadow` | Keeps the configured FPS-driven shadow interval (`shadows.dynamicSkip` / `targetUpdates`) instead of forcing a manual interval. |
 | `!conv` | Saves frames 1, 10 and 60 and computes convergence/detail metrics. |
 | `!panN` | Rotates the camera N degrees per tick (default 2). |
+| `!yawN` | Sets the start yaw to N degrees (0-360, default 90). |
 | `!panholdN` | Stops panning N ticks before the end screenshot and holds the final angle, so every state ends on the same pose. Use with `!panN`. |
 | `!walkN` | Walks forward N/100 blocks per tick (default 0.04). |
 | `!fixedjitter` | Freezes MSR2's R2 sequence at one sub-pixel offset every frame; the control for the animated-jitter test. |
@@ -80,6 +81,8 @@ State suffixes used by the harness:
 | `!reload` | Closes and rebuilds the mod's shader programs at state start. |
 | `!pairs` | Saves four consecutive frames (p40..p43) for flicker inspection and logs the shadow depth-texture hash plus the shadow-fed custom images kept on held frames, so a cleared map or a dropped custom image is visible even when animated foliage or clouds dominate the screenshots. |
 | `!mob` | Summons a pig in front of the player for temporal ghosting and flying-entity checks. |
+| `!hizbox` | Builds a 33x17x33 dirt occluder 4 blocks ahead of the player (facing yaw 90) at state start and removes it when leaving the state, so HiZ section culling has a reproducible proof scene. Composes with `!noanim` and `!hiz`; off unless the suffix is present. |
+| `!multidi` / `!nomultidi` | Enables/disables multi-draw-indirect batching for ModernOPT-owned passes (world-only and whole-window); off by default and unless the suffix is present. |
 | `!nomv` | Disables MSR2's per-entity motion vectors for an A/B against camera-only reprojection. |
 | `!swapmv` | Toggles MSR2 motion vectors at pair frame 40 for a same-run A/B. |
 | `!msaaN` | Audit switch: requests MSAA 2/4/8/16. Ignored while a shader pack is active. |

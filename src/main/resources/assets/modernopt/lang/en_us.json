@@ -60,6 +60,8 @@
   "modernopt.option.smaa.tooltip": "Morphological anti-aliasing with depth-aware edge detection. Takes precedence over FXAA.",
   "modernopt.option.overlay.tooltip": "Show FPS and the current internal resolution.",
   "modernopt.option.fp16.tooltip": "Render the pre-upscale image into a 16-bit float buffer (less banding, more bandwidth).",
+  "modernopt.option.multiDi": "Multi-draw-indirect",
+  "modernopt.option.multiDi.tooltip": "Batch ModernOPT-owned passes with multi-draw-indirect. Off by default until proven; world-only and whole-window.",
   "modernopt.option.logFps.tooltip": "Write FPS statistics to the log every second.",
   "modernopt.option.msrLanczos": "Lanczos reconstruction",
   "modernopt.option.msrLanczos.tooltip": "Use Lanczos-2 for FSR 1 and inside MSR2. Bilinear and Nearest keep their own kernel.",

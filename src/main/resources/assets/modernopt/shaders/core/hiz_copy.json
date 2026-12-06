@@ -1,0 +1,11 @@
+{
+    "vertex": "modernopt:blit",
+    "fragment": "modernopt:hiz_copy",
+    "samplers": [
+        { "name": "InputSampler" }
+    ],
+    "uniforms": [
+        { "name": "NearFar", "type": "float", "count": 2, "values": [ 0.05, 1000.0 ] },
+        { "name": "DepthReversed", "type": "float", "count": 1, "values": [ 0.0 ] }
+    ]
+}

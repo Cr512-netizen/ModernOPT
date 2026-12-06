@@ -45,6 +45,12 @@ public final class ModernOptConfig {
     // Particles
     public static final ModConfigSpec.IntValue PARTICLE_RENDER_DISTANCE;
 
+    // HiZ terrain occlusion culling (v1: vanilla path only, default OFF)
+    public static final ModConfigSpec.BooleanValue HIZ_TERRAIN;
+
+    // Multi-draw-indirect batching (ModernOPT-owned passes only, default OFF)
+    public static final ModConfigSpec.BooleanValue MULTI_DI;
+
     // MSR2 config
     public static final ModConfigSpec.BooleanValue MSR2_ENABLED;
     public static final ModConfigSpec.BooleanValue MSR2_LANCZOS;
@@ -141,6 +147,21 @@ public final class ModernOptConfig {
                 .defineInRange("renderDistance", 64, 8, 256);
         b.pop();
 
+        b.comment("Hierarchical-Z terrain occlusion culling (terrain sections only).").push("hiz");
+        HIZ_TERRAIN = b.comment(
+                        "Cull fully occluded 16x16x16 terrain sections using the previous frame's depth.",
+                        "Conservative: opaque/cutout layers only, never translucent/water, never the shadow pass.",
+                        "Off by default.")
+                .define("terrain", false);
+        b.pop();
+
+        b.comment("Multi-draw-indirect batching for ModernOPT-owned passes.").push("multidi");
+        MULTI_DI = b.comment(
+                        "Batch ModernOPT-owned passes with multi-draw-indirect.",
+                        "Default off until proven; world-only and whole-window.")
+                .define("multiDi", false);
+        b.pop();
+
         b.comment("Anti-aliasing.").push("antialiasing");
         MSAA = b.comment("Multisample anti-aliasing for the world pass.",
                         "Requires the world to be rendered off-screen; ignored in Fabulous mode.")
@@ -182,10 +203,10 @@ public final class ModernOptConfig {
                 .defineInRange("multiplier", 2, 2, 4);
         FRAMEGEN_MIN_BASE_FPS = b.comment(
                         "Do not generate frames below this real frame rate.",
-                        "Frame generation is forced off below 40 real FPS: reconstruction",
+                        "Frame generation is forced off below 35 real FPS: reconstruction",
                         "artefacts and latency grow faster than smoothness. The value can be",
-                        "raised above 40, but never lowered below it.")
-                .defineInRange("minBaseFps", 40, 40, 120);
+                        "raised above 35, but never lowered below it.")
+                .defineInRange("minBaseFps", 40, 35, 120);
         FRAMEGEN_DEBUG_OVERLAY = b.comment(
                         "Show real and generated frame counts, the effective multiplier and the",
                         "last generated-frame cost in the status line.")

@@ -409,8 +409,11 @@ public final class FrameGenPipeline {
                 || !minecraft.isWindowActive()) {
             return 0;
         }
-        // Hard lower bound: never generate below 40 real FPS.
-        if (fps < 40) {
+        // Lower bound from settings: never generate below the configured base
+        // frame rate. Clamped to [35, ...) so this stays sane even if the
+        // config define range changes underneath it.
+        int minBaseFps = Math.max(35, ModernOptSettings.frameGenMinBaseFps());
+        if (fps < minBaseFps) {
             return 0;
         }
         int hz = displayRefreshRate();

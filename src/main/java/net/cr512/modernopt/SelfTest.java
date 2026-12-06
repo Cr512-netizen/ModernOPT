@@ -74,6 +74,15 @@ public final class SelfTest {
     private static double benchWalkBlocksPerTick;
     private static boolean worldLogged;
     private static boolean benchMob;
+    /** `!hizbox` HiZ proof wall: a dirt occluder built ahead of the player at state start. */
+    private static boolean benchHizbox;
+    private static boolean hizboxPlaced;
+    private static int hizboxX1;
+    private static int hizboxY1;
+    private static int hizboxZ1;
+    private static int hizboxX2;
+    private static int hizboxY2;
+    private static int hizboxZ2;
     private static boolean cleanedWorldPigs;
     private static boolean sampling;
     private static boolean windowWarned;
@@ -100,6 +109,8 @@ public final class SelfTest {
     private static boolean swapLanczosOnPair;
     private static boolean swapMotionOnPair;
     private static boolean swapOnPairDone;
+    /** `!chunkreload` deferred full chunk rebuild: Post frames remaining before it fires. */
+    private static int benchChunkReload;
     private static final List<Map<String, Object>> stateResults = new ArrayList<>();
     private static final Map<String, Map<String, Object>> imageMetrics = new LinkedHashMap<>();
     private static final int[] lastShadowCounters = new int[5];
@@ -167,6 +178,12 @@ public final class SelfTest {
             // Pin the visible shader time after the frame as well; some Iris versions advance
             // the timer inside GameRenderer#render after RenderFrameEvent.Pre.
             freezeAnimationTime();
+        }
+        if (benchChunkReload > 0) {
+            benchChunkReload--;
+            if (benchChunkReload == 0) {
+                fireBenchChunkReload(Minecraft.getInstance());
+            }
         }
         GpuProfiler.end(GpuProfiler.FRAME);
         boolean screenshotTaken = false;
@@ -357,6 +374,10 @@ public final class SelfTest {
                     removeBenchMob(minecraft);
                     benchMob = false;
                 }
+                if (benchHizbox) {
+                    clearHizboxWall(minecraft);
+                    benchHizbox = false;
+                }
                 restoreNoAnimOptions(minecraft);
                 writeBenchReport(minecraft);
                 ModernOPT.LOG.info("[BENCH] complete, closing the game automatically");
@@ -424,10 +445,12 @@ public final class SelfTest {
                     internalResolution(),
                     ModernOptConfig.ENABLED.get()
                             ? RenderPipeline.activeUpscalerLabel() : "ModernOPT off");
-            ModernOPT.LOG.info("[BENCH] conditions {} | fpsLimit={} loadedChunks={} playerY={} ground={}",
+            ModernOPT.LOG.info("[BENCH] conditions {} | fpsLimit={} loadedChunks={} playerY={} x={} z={} ground={}",
                     STATES[state], client.options.framerateLimit().get(),
                     client.level.getChunkSource().getLoadedChunksCount(),
                     String.format("%.1f", client.player.getY()),
+                    String.format("%.1f", client.player.getX()),
+                    String.format("%.1f", client.player.getZ()),
                     client.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
                             client.player.getBlockX(), client.player.getBlockZ()));
             logIrisTargets();
@@ -562,9 +585,11 @@ public final class SelfTest {
         }
         try {
             if (phase.equals("end") && minecraft.player != null) {
-                ModernOPT.LOG.info("[BENCH] end pose {} yaw={} prevYaw={} pitch={} prevPitch={}",
+                ModernOPT.LOG.info("[BENCH] end pose {} yaw={} prevYaw={} pitch={} prevPitch={} x={} z={}",
                         stateName, minecraft.player.getYRot(), minecraft.player.yRotO,
-                        minecraft.player.getXRot(), minecraft.player.xRotO);
+                        minecraft.player.getXRot(), minecraft.player.xRotO,
+                        String.format("%.1f", minecraft.player.getX()),
+                        String.format("%.1f", minecraft.player.getZ()));
             }
             java.nio.file.Path dir = minecraft.gameDirectory.toPath().resolve("screenshots");
             java.nio.file.Files.createDirectories(dir);
@@ -1155,6 +1180,130 @@ public final class SelfTest {
     }
 
     /**
+     * Builds the {@code !hizbox} HiZ proof wall: a 33x96x33 dirt occluder 4 blocks ahead of
+     * the player ({@code -X}, facing yaw 90; vanilla yaw 90 looks toward {@code -X}),
+     * spanning Y 32..128 so every behind-wall section band is fully covered (a short wall
+     * leaves a sky sliver above it and nothing ever culls). A single {@code /fill} is
+     * capped at 32768 blocks and 33*96*33 exceeds it, so the wall goes up as 4 stacked
+     * fills of ~24 Y each. Non-destructive: each band's original terrain is stashed with
+     * {@code /clone} 64 blocks {@code +X} (same Y/Z size) before the dirt goes in, and
+     * the clear restores it. Fixed offsets keep it simple; the exact coords are logged and
+     * stored so the clear restores the same box. Composes with {@code !noanim} and
+     * {@code !hiz}; without the suffix no wall is built.
+     */
+    private static void buildHizboxWall(Minecraft minecraft) {
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        if (hizboxPlaced) {
+            // Consecutive !hizbox states: the wall (and its stash) are already up. Skip the
+            // re-clone entirely, otherwise the standing dirt wall would be stashed as the
+            // "original" terrain and the clear would restore DIRT instead of meadow.
+            minecraft.player.setYRot(90.0F);
+            minecraft.player.setXRot(0.0F);
+            ModernOPT.LOG.info("[BENCH] hizbox wall already up, kept");
+            return;
+        }
+        int px = minecraft.player.getBlockX();
+        int pz = minecraft.player.getBlockZ();
+        hizboxX1 = px - 36;
+        hizboxY1 = 32;
+        hizboxZ1 = pz - 16;
+        hizboxX2 = px - 4;
+        hizboxY2 = 128;
+        hizboxZ2 = pz + 16;
+        hizboxPlaced = true;
+        minecraft.player.connection.sendCommand("gamerule sendCommandFeedback false");
+        int stashX1 = hizboxX1 + 64;
+        int stashX2 = hizboxX2 + 64;
+        int[][] bands = {{32, 56}, {56, 80}, {80, 104}, {104, 128}};
+        for (int[] band : bands) {
+            // Stash the original terrain first; /clone shares the 32768-block limit.
+            minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                    "clone %d %d %d %d %d %d %d %d %d replace",
+                    hizboxX1, band[0], hizboxZ1, hizboxX2, band[1], hizboxZ2,
+                    stashX1, band[0], hizboxZ1));
+            minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                    "fill %d %d %d %d %d %d minecraft:dirt",
+                    hizboxX1, band[0], hizboxZ1, hizboxX2, band[1], hizboxZ2));
+        }
+        minecraft.player.setYRot(90.0F);
+        minecraft.player.setXRot(0.0F);
+        ModernOPT.LOG.info("[BENCH] hizbox wall built {} {} {} {} {} {}",
+                hizboxX1, hizboxY1, hizboxZ1, hizboxX2, hizboxY2, hizboxZ2);
+        ModernOPT.LOG.info("[BENCH] hizbox stash {} {} {} {} {} {}",
+                stashX1, hizboxY1, hizboxZ1, stashX2, hizboxY2, hizboxZ2);
+    }
+
+    /**
+     * Removes the {@code !hizbox} wall and restores the stashed original terrain. The air
+     * fill runs first so a failed {@code /clone} still leaves air (never worse than
+     * before); the clone then pastes the original blocks back over it.
+     */
+    private static void clearHizboxWall(Minecraft minecraft) {
+        if (!hizboxPlaced) {
+            return;
+        }
+        hizboxPlaced = false;
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        int stashX1 = hizboxX1 + 64;
+        int stashX2 = hizboxX2 + 64;
+        int[][] bands = {{32, 56}, {56, 80}, {80, 104}, {104, 128}};
+        for (int[] band : bands) {
+            minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                    "fill %d %d %d %d %d %d minecraft:air",
+                    hizboxX1, band[0], hizboxZ1, hizboxX2, band[1], hizboxZ2));
+            minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                    "clone %d %d %d %d %d %d %d %d %d replace",
+                    stashX1, band[0], hizboxZ1, stashX2, band[1], hizboxZ2,
+                    hizboxX1, band[0], hizboxZ1));
+        }
+        ModernOPT.LOG.info("[BENCH] hizbox wall cleared {} {} {} {} {} {}",
+                hizboxX1, hizboxY1, hizboxZ1, hizboxX2, hizboxY2, hizboxZ2);
+        ModernOPT.LOG.info("[BENCH] hizbox stash restored {} {} {} {} {} {}",
+                stashX1, hizboxY1, hizboxZ1, stashX2, hizboxY2, hizboxZ2);
+    }
+
+    /**
+     * Fires the deferred {@code !chunkreload} full chunk rebuild. The hizbox wall appears
+     * via server commands at state start while HiZ is still invalid, so sections must be
+     * re-visited once the pyramid is valid. Runs on the client thread via
+     * {@code minecraft.execute}; Sodium is optional (reflection + try/catch). Never touches
+     * Iris here: its reload path crashes in this context.
+     */
+    private static void fireBenchChunkReload(Minecraft minecraft) {
+        if (minecraft == null) {
+            return;
+        }
+        try {
+            minecraft.execute(() -> {
+                try {
+                    if (minecraft.levelRenderer != null) {
+                        minecraft.levelRenderer.allChanged();
+                    }
+                } catch (Throwable ignored) {
+                    // Vanilla renderer unavailable; the Sodium path below may still rebuild.
+                }
+                try {
+                    Class<?> sodiumRenderer = Class.forName(
+                            "net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer");
+                    Object renderer = sodiumRenderer.getMethod("instance").invoke(null);
+                    if (renderer != null) {
+                        sodiumRenderer.getMethod("reload").invoke(renderer);
+                    }
+                } catch (Throwable ignored) {
+                    // Sodium is optional; the vanilla allChanged() above already rebuilt.
+                }
+            });
+        } catch (Throwable ignored) {
+            // Client gone mid-shutdown; nothing to rebuild.
+        }
+        ModernOPT.LOG.info("[BENCH] chunkreload fired");
+    }
+
+    /**
      * Internal size label for the logs. At 100 % with no anti-aliasing the offscreen pipeline is
      * bypassed, so the last small target would be stale and misleading; report "native" instead.
      */
@@ -1269,10 +1418,20 @@ public final class SelfTest {
         } else {
             benchPanDegreesPerTick = 0.0F;
         }
+        // Start yaw override: !yaw<deg> (0-360, default 90). Parsed here so it composes
+        // with !noanim and !hiz regardless of suffix order.
+        float benchStartYaw = 90.0F;
+        int yawIndex = name.indexOf("!yaw");
+        if (yawIndex >= 0) {
+            String yawRest = name.substring(yawIndex + 4);
+            if (!yawRest.isEmpty() && Character.isDigit(yawRest.charAt(0))) {
+                benchStartYaw = Math.max(0, Math.min(360, digits(yawRest)));
+            }
+        }
         if (benchPanDegreesPerTick != 0.0F && Minecraft.getInstance().player != null) {
             // Start every pan state from the same yaw so screenshots from different states end at
             // the same camera angle and can be compared directly.
-            Minecraft.getInstance().player.setYRot(90.0F);
+            Minecraft.getInstance().player.setYRot(benchStartYaw);
             Minecraft.getInstance().player.setXRot(0.0F);
         }
         int panHoldIndex = name.indexOf("!panhold");
@@ -1391,6 +1550,25 @@ public final class SelfTest {
                     : samples >= 4 ? MsaaLevel.X4
                     : samples >= 2 ? MsaaLevel.X2 : MsaaLevel.OFF);
         }
+        // HiZ terrain culling (v1 vanilla path only, default OFF). Check !nohiz first
+        // because it contains the !hiz substring. No other behavior change.
+        if (name.contains("!nohiz")) {
+            ModernOptConfig.HIZ_TERRAIN.set(false);
+        } else if (name.contains("!hiz")) {
+            ModernOptConfig.HIZ_TERRAIN.set(true);
+            // Fresh trace budget per !hiz state so the first depth tests re-log.
+            RenderPipeline.resetHizTrace();
+        } else {
+            ModernOptConfig.HIZ_TERRAIN.set(false);
+        }
+        // Multi-draw-indirect batching (ModernOPT-owned passes only, default OFF).
+        // Check !nomultidi first because it contains the !multidi substring.
+        // No other behavior change.
+        if (name.contains("!nomultidi")) {
+            ModernOptConfig.MULTI_DI.set(false);
+        } else if (name.contains("!multidi")) {
+            ModernOptConfig.MULTI_DI.set(true);
+        }
         // Frame generation audit: !fg2, !fg3 or !fg4. Every other state keeps it
         // off so a normal benchmark run is byte-for-byte comparable with 0.8.5.
         boolean frameGen = name.contains("!fg");
@@ -1436,13 +1614,25 @@ public final class SelfTest {
             // Do not leak the test mob into the next state's screenshots.
             removeBenchMob(Minecraft.getInstance());
         }
+        boolean wasHizbox = benchHizbox;
+        benchHizbox = name.contains("!hizbox");
+        if (wasHizbox && !benchHizbox) {
+            // Do not leak the dirt occluder into the next state's screenshots.
+            clearHizboxWall(Minecraft.getInstance());
+        }
         // Every static AA state starts from the same pose, even if the mouse moved during the
         // previous state. Pan/walk/up states keep their explicit camera handling.
         Minecraft cameraClient = Minecraft.getInstance();
         if (cameraClient.player != null && benchPanDegreesPerTick == 0.0F
                 && benchWalkBlocksPerTick == 0.0 && Float.isNaN(benchPitch)) {
-            cameraClient.player.setYRot(90.0F);
+            cameraClient.player.setYRot(benchStartYaw);
             cameraClient.player.setXRot(0.0F);
+        }
+        if (benchHizbox) {
+            // Face the wall even when !yawN asked for another angle; the proof needs the
+            // occluder in front of the camera. Runs before the !mob spawn so the pig uses
+            // the same wall-facing look direction.
+            buildHizboxWall(Minecraft.getInstance());
         }
         if (benchMob && Minecraft.getInstance().player != null
                 && Minecraft.getInstance().player.connection != null) {
@@ -1460,6 +1650,14 @@ public final class SelfTest {
         ModernOptSettings.refresh();
         if (name.contains("!reload")) {
             RenderPipeline.reloadShaders();
+        }
+        // Deferred full chunk rebuild: the hizbox wall is built by server commands at
+        // state start while HiZ is still invalid, so without a forced re-visit no section
+        // test ever runs with the wall present. Fires 5 Post frames after state start.
+        if (name.contains("!chunkreload")) {
+            benchChunkReload = 5;
+        } else {
+            benchChunkReload = 0;
         }
 
         // Every state starts with clean temporal history. Jitter phase, kernel and RCAS changes
@@ -1486,6 +1684,7 @@ public final class SelfTest {
         ModernOptConfig.FXAA.set(false);
         ModernOptConfig.SMAA.set(false);
         ModernOptConfig.FP16_WORLD.set(false);
+        ModernOptConfig.HIZ_TERRAIN.set(false);
         ModernOptConfig.SHOW_OVERLAY.set(true);
     }
 }
