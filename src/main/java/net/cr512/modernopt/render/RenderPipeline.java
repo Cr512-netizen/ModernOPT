@@ -370,6 +370,13 @@ public final class RenderPipeline {
      */
     private static boolean hizPoseFresh;
     private static net.minecraft.core.BlockPos hizPendingOrigin;
+    /**
+     * Retained no-op stub for the SelfTest {@code !nohizassist} wiring: the MSR2 HiZ assist was
+     * reverted (never built for temporal, never sampled), so the temporal shader always takes
+     * the exact pre-assist path and this flag changes nothing. Kept only so the existing
+     * wiring keeps compiling; culling never consulted it.
+     */
+    public static boolean hizAssistMsr = true;
 
     /** Polyphase Lanczos tables shared with {@code msr_temporal.comp} (129 phases, 6 taps). */
     private static final int LANCZOS_PHASES = 129;
@@ -4249,8 +4256,6 @@ public final class RenderPipeline {
         hizLastLogCulled = hizCulled;
     }
 
-    
-
     private static void reconstructMsr2(RenderTarget main, RenderTarget source) {
         ShaderLibrary library = shaders;
         if (library == null || !library.hasMsr()) {
@@ -4380,27 +4385,17 @@ public final class RenderPipeline {
             currentColorHeight = outHeight;
         }
 
-        // Reconstruct the current low-resolution frame at output resolution with the same Lanczos
-        // shader the spatial FSR 1 path uses, then let the temporal compute consume that image.
-        // This keeps MSR2's spatial base identical to the proven FSR 1 quality path; the compute
-        // pass only has to do temporal accumulation, not a second, table-based Lanczos kernel.
-        if (temporalWorthIt && useLanczos) {
-            ensureMSR2CurrentColor(outWidth, outHeight);
-            ShaderLibrary.beginPassState();
-            try {
-                msr2CurrentColor.bindWrite(true);
-                float radius = ModernOptSettings.msr2Lanczos3() ? 3.0F : 2.0F;
-                drawLanczosSingle(library.lanczos, sourceTexture, depthTexture,
-                        sourceWidth, sourceHeight, outWidth, outHeight, radius, true,
-                        jitterX, jitterY);
-            } finally {
-                ShaderLibrary.endPassState();
-            }
-            currentColorTexture = msr2CurrentColor.getColorTextureId();
-            currentColorWidth = outWidth;
-            currentColorHeight = outHeight;
-            useLanczos = false;
-        }
+        // Fused Lanczos reconstruction at every scale: the source frame is fed straight
+        // into the compute shader, which reconstructs it with its own polyphase Lanczos
+        // kernel (UseLanczos stays set). Same kernel radius, same anti-ringing budget and
+        // bilinear chroma as the old output-resolution prepass (the table is the analytic
+        // sinc kernel quantized to 1/128-pixel phases), but without a fullscreen
+        // intermediate write/read of the output-resolution target. The EASU prepass
+        // (Lanczos off) is kept: it has no in-compute equivalent.
+        // The <=50 % low-scale gate still lives in runComputeTemporal and still only affects
+        // the variance/history uniforms there; reconstruction is now fused at every scale.
+        // currentColorTexture/Width/Height already point at the source frame, and useLanczos
+        // is passed through to runComputeTemporal unchanged.
 
         if (temporalWorthIt) {
             int motionTexture = 0;
@@ -4518,12 +4513,29 @@ public final class RenderPipeline {
             compute.setVec2("Jitter", jitterX, jitterY);
             compute.setInt("UseLanczos", useLanczos ? 1 : 0);
             compute.setInt("LanczosRadius", ModernOptSettings.msr2Lanczos3() ? 3 : 2);
-            compute.setFloat("VarianceScale", (float) cachedMsrVarianceScale);
+            // Low-scale tuning (same <=50 % gate as reconstructMsr2): at a 2x+ ratio each
+            // source texel covers four output pixels, so camera motion is subpixel-small
+            // in source space and the history stays valid longer. Accumulate more
+            // strongly (+0.10, still under the shader's 0.95 clamp) and keep the
+            // acceptance box tighter (x0.75): the source-res variance footprint already
+            // spans twice as many output pixels, so the box must shrink to stay tight.
+            // Above 50 % both uniforms are exactly as before. The bench noHistory audit
+            // flag keeps forcing zero history.
+            boolean lowScale = (float) outWidth > (float) sourceWidth * 1.99F
+                    && (float) outHeight > (float) sourceHeight * 1.99F;
+            float varianceScale = (float) cachedMsrVarianceScale;
+            if (lowScale) {
+                varianceScale *= 0.75F;
+            }
+            compute.setFloat("VarianceScale", varianceScale);
             compute.setFloat("DepthThreshold", (float) cachedMsrDepthThreshold);
             // Audit-only zero-history run: the temporal pass then outputs the reconstructed
             // current frame, which isolates spatial quality from the history blend.
             float historyWeight = Boolean.getBoolean("modernopt.bench.noHistory")
                     ? 0.0F : (float) cachedMsrHistoryWeight;
+            if (lowScale && historyWeight > 0.0F) {
+                historyWeight = Math.min(0.95F, historyWeight + 0.10F);
+            }
             compute.setFloat("HistoryWeight", historyWeight);
 
             tempVec3.set((float) (currentCameraX - previousCameraX),

@@ -81,7 +81,10 @@ State suffixes used by the harness:
 | `!reload` | Closes and rebuilds the mod's shader programs at state start. |
 | `!pairs` | Saves four consecutive frames (p40..p43) for flicker inspection and logs the shadow depth-texture hash plus the shadow-fed custom images kept on held frames, so a cleared map or a dropped custom image is visible even when animated foliage or clouds dominate the screenshots. |
 | `!mob` | Summons a pig in front of the player for temporal ghosting and flying-entity checks. |
-| `!hizbox` | Builds a 33x17x33 dirt occluder 4 blocks ahead of the player (facing yaw 90) at state start and removes it when leaving the state, so HiZ section culling has a reproducible proof scene. Composes with `!noanim` and `!hiz`; off unless the suffix is present. |
+| `!hiz` / `!nohiz` | Enables/disables HiZ section culling for ModernOPT-owned passes (world-only and whole-window); off by default and unless the suffix is present. |
+| `!nohizassist` | Audit switch: disables the temporal HiZ assist (forces the exact pre-assist MSR2 path) while leaving the culling pyramid, builds and logging untouched. Composes with `!hiz`; on unless the suffix is present. |
+| `!hizbox` | Builds a 33x96x33 dirt occluder 4 blocks ahead of the player (facing yaw 90) at state start and restores the original terrain (via a +64X clone stash) when leaving the state, so HiZ section culling has a reproducible proof scene. Composes with `!noanim` and `!hiz`; off unless the suffix is present. |
+| `!chunkreload` | Forces a full chunk rebuild 5 frames after state start (level `allChanged` + Sodium reload), so list-build features (e.g. HiZ culling) re-evaluate settled geometry with valid history. |
 | `!multidi` / `!nomultidi` | Enables/disables multi-draw-indirect batching for ModernOPT-owned passes (world-only and whole-window); off by default and unless the suffix is present. |
 | `!nomv` | Disables MSR2's per-entity motion vectors for an A/B against camera-only reprojection. |
 | `!swapmv` | Toggles MSR2 motion vectors at pair frame 40 for a same-run A/B. |

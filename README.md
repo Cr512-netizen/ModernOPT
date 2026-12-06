@@ -68,17 +68,16 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.9.17** - frame generation minimum lowered to 35 real FPS (setting now honoured instead
-of a hardcoded 40) plus conservative quality fixes: depth-dilated silhouette test and fallback
-chroma clamp, verified ghost-free at 165.7→331.4 FPS. Also adds experimental HiZ terrain culling
-and multi-draw-indirect batching, both default off and measured FPS-neutral: HiZ proven correct
-(`culled=11` behind a dirt wall, no holes, 3 real bugs fixed incl. reversed Iris depth) but
-Sodium pre-culls the same sections and the shadow pass is uncullable, so no gain in tested
-scenes; MDI-1 is engaged (GL43) and pixel-identical with ±0 FPS. Benchmark harness gains
-`!yaw`, `!hiz`/`!nohiz`, `!multidi`/`!nomultidi` and `!hizbox`/`!chunkreload` audit suffixes.
+**0.9.18** - MSR2 tuning: fused Lanczos reconstruction at every scale (the output-resolution
+prepass round-trip is gone, upscale bucket −17% with identical SSIM) plus low-scale tuning at
+≤50% (stronger history, tighter variance box; parity with FSR1 confirmed: 0.810 vs 0.808).
+Measured honestly in single-state processes after finding multi-state benchmarks inflate SSIM
+by ~0.05 via history carryover — see `run/bench-metrics-singlestate.csv` methodology. The
+reverted HiZ-into-MSR2 assist is gone; HiZ culling and MDI-1 stay default-off and FPS-neutral.
+Harness: `!yaw`, `!chunkreload`, non-destructive `!hizbox` (clone-restore).
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.17).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.9.18).
 
 ## License
 

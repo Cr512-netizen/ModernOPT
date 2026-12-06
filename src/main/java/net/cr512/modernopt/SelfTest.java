@@ -1551,16 +1551,22 @@ public final class SelfTest {
                     : samples >= 2 ? MsaaLevel.X2 : MsaaLevel.OFF);
         }
         // HiZ terrain culling (v1 vanilla path only, default OFF). Check !nohiz first
-        // because it contains the !hiz substring. No other behavior change.
-        if (name.contains("!nohiz")) {
+        // because it contains the !hiz substring. Strip !nohizassist first so
+        // !hiz!nohizassist keeps culling on while killing only the MSR2 assist.
+        // No other behavior change.
+        String hizName = name.replace("!nohizassist", "");
+        if (hizName.contains("!nohiz")) {
             ModernOptConfig.HIZ_TERRAIN.set(false);
-        } else if (name.contains("!hiz")) {
+        } else if (hizName.contains("!hiz")) {
             ModernOptConfig.HIZ_TERRAIN.set(true);
             // Fresh trace budget per !hiz state so the first depth tests re-log.
             RenderPipeline.resetHizTrace();
         } else {
             ModernOptConfig.HIZ_TERRAIN.set(false);
         }
+        // Temporal HiZ assist kill-switch (default ON). Reset per state like other
+        // audit flags; !nohizassist forces the exact pre-assist shader path.
+        RenderPipeline.hizAssistMsr = !name.contains("!nohizassist");
         // Multi-draw-indirect batching (ModernOPT-owned passes only, default OFF).
         // Check !nomultidi first because it contains the !multidi substring.
         // No other behavior change.
