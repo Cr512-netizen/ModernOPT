@@ -140,6 +140,18 @@ public class ModernOptConfigScreen extends Screen {
 
     private void buildUpscalingTab() {
         // --- left column: resolution and reconstruction ---
+        // Paired-pack shortcut: one click opts MSR2 into supplying its own
+        // jitter (the paired pack ships no TAA). Visible only while that pack
+        // is the active Iris pack.
+        if (net.cr512.modernopt.compat.IrisCompat.isPairedPackActive()) {
+            addLeft(Button.builder(Component.translatable("modernopt.option.pairedSync"), button -> {
+                        ModernOptConfig.MSR2_PACK_TAA.set(false);
+                        ModernOptSettings.refresh();
+                        this.rebuildWidgets();
+                    })
+                    .tooltip(Tooltip.create(Component.translatable("modernopt.option.pairedSync.tooltip")))
+                    .build());
+        }
         addLeft(CycleButton.onOffBuilder(ModernOptSettings.enabled())
                 .create(0, 0, COLUMN_WIDTH, 20, Component.translatable("modernopt.option.enabled"),
                         (button, value) -> {

@@ -70,7 +70,10 @@ public abstract class IrisShadowRendererMixin {
     private void modernopt$beginShadowPass(CallbackInfo callbackInfo) {
         ShadowClearRegistry.verifyAfterPipelineLoad();
         double interval = Math.max(1.0, RenderPipeline.effectiveShadowUpdateInterval());
-        boolean holdActive = interval > 1.0 && !ShadowClearRegistry.holdDisabled();
+        // Disabled mod must mean vanilla behaviour (see decideShadowFrame): the stale
+        // effective interval must not hold shadows while the mod is off.
+        boolean holdActive = interval > 1.0 && !ShadowClearRegistry.holdDisabled()
+                && net.cr512.modernopt.config.ModernOptSettings.enabled();
         if (!holdActive) {
             // Every-frame shadows are plain Iris behaviour: no hold and no matrix swizzling.
             // The matrices are still captured at RETURN so switching the interval to 2 later

@@ -66,5 +66,16 @@ void main() {
     float rcpL = 1.0 / (4.0 * lobe + 1.0);
     vec3 result = (lobe * (tapB.rgb + tapD.rgb + tapH.rgb + tapF.rgb) + tapE.rgb) * rcpL;
 
+    if (Params.y > 0.5) {
+        // Luma-only RCAS (MSR2 temporal sharpen): the sharpening delta is added
+        // uniformly to RGB, so luma changes exactly as the full RCAS lobe prescribes
+        // but hue is preserved and chroma is never sharpened into halos. Params.y is
+        // the reserved second parameter (0 at every call site today), so the default
+        // path is bit-identical to the old RGB sharpening.
+        vec3 lumaWeights = vec3(0.299, 0.587, 0.114);
+        float lumaDelta = dot(result - tapE.rgb, lumaWeights);
+        result = max(tapE.rgb + lumaDelta, vec3(0.0));
+    }
+
     fragColor = vec4(result, 1.0);
 }

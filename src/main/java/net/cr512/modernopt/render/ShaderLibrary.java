@@ -404,6 +404,100 @@ public final class ShaderLibrary {
     }
 
     /**
+     * Persistent fullscreen-quad VAO, always available (unlike MDI, which is gated on
+     * the multiDi flag). Replaces the per-pass BufferBuilder upload: the quad never
+     * changes, so it is uploaded once and drawn with a single call. Pixel-identical
+     * to the direct path (same triangulation as the BLIT_SCREEN quad).
+     */
+    private static int fastVao;
+    private static int fastVbo;
+    private static boolean fastReady;
+    private static boolean fastFallbackLogged;
+
+    private static void ensureFastQuad() {
+        if (fastReady
+                && GL30C.glIsVertexArray(fastVao)
+                && GL15C.glIsBuffer(fastVbo)) {
+            return;
+        }
+        fastReady = false;
+        int vao = GL30C.glGenVertexArrays();
+        int vbo = GL15C.glGenBuffers();
+        if (vao == 0 || vbo == 0) {
+            throw new IllegalStateException("fast quad objects failed to allocate");
+        }
+        int prevVao = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
+        int prevArray = GL11C.glGetInteger(GL15C.GL_ARRAY_BUFFER_BINDING);
+        try {
+            java.nio.FloatBuffer verts = org.lwjgl.BufferUtils.createFloatBuffer(18);
+            verts.put(new float[]{
+                    0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 1.0F, 0.0F,
+                    1.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F});
+            verts.flip();
+            GL30C.glBindVertexArray(vao);
+            GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, vbo);
+            GL15C.glBufferData(GL15C.GL_ARRAY_BUFFER, verts, GL15C.GL_STATIC_DRAW);
+            GL20C.glEnableVertexAttribArray(0);
+            GL20C.glVertexAttribPointer(0, 3, GL11C.GL_FLOAT, false, 3 * Float.BYTES, 0L);
+        } finally {
+            GL30C.glBindVertexArray(prevVao);
+            GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, prevArray);
+        }
+        fastVao = vao;
+        fastVbo = vbo;
+        fastReady = true;
+    }
+
+    /**
+     * Draws the fullscreen quad from the persistent VAO. The caller must have applied
+     * its shader. Returns {@code false} when unavailable so the caller falls back to
+     * the BufferBuilder path. Never throws.
+     */
+    private static boolean tryDrawFastQuad(ShaderInstance shader) {
+        int prevVao = 0;
+        int prevArray = 0;
+        boolean haveState = false;
+        try {
+            if (shader == null) {
+                return false;
+            }
+            prevVao = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
+            prevArray = GL11C.glGetInteger(GL15C.GL_ARRAY_BUFFER_BINDING);
+            haveState = true;
+            try {
+                ensureFastQuad();
+            } catch (Throwable ignored) {
+                return false;
+            }
+            GL30C.glBindVertexArray(fastVao);
+            int position = GL20C.glGetAttribLocation(shader.getId(), "Position");
+            if (position < 0) {
+                return false;
+            }
+            if (position != 0) {
+                GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, fastVbo);
+                GL20C.glEnableVertexAttribArray(position);
+                GL20C.glVertexAttribPointer(position, 3, GL11C.GL_FLOAT, false, 3 * Float.BYTES, 0L);
+            }
+            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 6);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (haveState) {
+                try {
+                    GL30C.glBindVertexArray(prevVao);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, prevArray);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /**
      * Submits the full-screen quad with {@code glMultiDrawArraysIndirect} (one command).
      * The caller must have applied its shader; this only replaces the
      * BufferBuilder+BufferUploader submit. Returns {@code false} when the indirect path is
@@ -534,7 +628,7 @@ public final class ShaderLibrary {
 
         shader.apply();
 
-        if (!tryDrawMdiQuad(shader)) {
+        if (!tryDrawMdiQuad(shader) && !tryDrawFastQuad(shader)) {
             BufferBuilder buffer = RenderSystem.renderThreadTesselator()
                     .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
             buffer.addVertex(0.0F, 0.0F, 0.0F);
@@ -593,7 +687,7 @@ public final class ShaderLibrary {
 
         shader.apply();
 
-        if (!tryDrawMdiQuad(shader)) {
+        if (!tryDrawMdiQuad(shader) && !tryDrawFastQuad(shader)) {
             BufferBuilder buffer = RenderSystem.renderThreadTesselator()
                     .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
             buffer.addVertex(0.0F, 0.0F, 0.0F);
@@ -616,7 +710,7 @@ public final class ShaderLibrary {
         shader.setSampler("Source", source);
         shader.apply();
 
-        if (!tryDrawMdiQuad(shader)) {
+        if (!tryDrawMdiQuad(shader) && !tryDrawFastQuad(shader)) {
             BufferBuilder buffer = RenderSystem.renderThreadTesselator()
                     .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
             buffer.addVertex(0.0F, 0.0F, 0.0F);
@@ -710,7 +804,7 @@ public final class ShaderLibrary {
 
         shader.apply();
 
-        if (!tryDrawMdiQuad(shader)) {
+        if (!tryDrawMdiQuad(shader) && !tryDrawFastQuad(shader)) {
             BufferBuilder buffer = RenderSystem.renderThreadTesselator()
                     .begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.BLIT_SCREEN);
             buffer.addVertex(0.0F, 0.0F, 0.0F);

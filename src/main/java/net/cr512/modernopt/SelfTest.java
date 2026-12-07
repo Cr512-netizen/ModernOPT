@@ -83,11 +83,38 @@ public final class SelfTest {
     private static int hizboxX2;
     private static int hizboxY2;
     private static int hizboxZ2;
+    /** `!pond` water proof pool: a 7x7 water sheet ahead of the player for SSR/fresnel. */
+    private static boolean benchPond;
+    private static boolean pondPlaced;
+    private static boolean pondDived;
+    private static int pondX1;
+    private static int pondY;
+    private static int pondZ1;
+    private static int pondX2;
+    private static int pondZ2;
+    /** `!glass` stained-glass wall for coloured-shadow proofs. */
+    private static boolean benchGlass;
+    private static boolean glassPlaced;
+    private static int glassX;
+    private static int glassY1;
+    private static int glassZ1;
+    private static int glassY2;
+    private static int glassZ2;
+    /** `!torch` blocklight proof: a stone slab with two torches for night blocklight proofs. */
+    private static boolean benchTorch;
+    private static boolean torchPlaced;
+    private static int torchX1;
+    private static int torchY1;
+    private static int torchZ1;
+    private static int torchX2;
+    private static int torchY2;
+    private static int torchZ2;
     private static boolean cleanedWorldPigs;
     private static boolean sampling;
+    /** Pre-screenshot chat visibility, restored right after the end shot. */
+    private static net.minecraft.world.entity.player.ChatVisiblity savedChatVisibility;
     private static boolean windowWarned;
-    private static boolean finished;
-    private static boolean profileBannerLogged;
+    private static boolean finished;    private static boolean profileBannerLogged;
     private static int finishedTick;
     private static long lastFrameNanos;
     private static boolean skipNextFrameSample;
@@ -378,6 +405,18 @@ public final class SelfTest {
                     clearHizboxWall(minecraft);
                     benchHizbox = false;
                 }
+                if (benchPond) {
+                    clearPondPool(minecraft);
+                    benchPond = false;
+                }
+                if (benchGlass) {
+                    clearGlassWall(minecraft);
+                    benchGlass = false;
+                }
+                if (benchTorch) {
+                    clearTorchStand(minecraft);
+                    benchTorch = false;
+                }
                 restoreNoAnimOptions(minecraft);
                 writeBenchReport(minecraft);
                 ModernOPT.LOG.info("[BENCH] complete, closing the game automatically");
@@ -403,6 +442,11 @@ public final class SelfTest {
             GpuProfiler.reset();
             applyState(state);
             stateTicks = 0;
+            if (savedChatVisibility != null) {
+                // Previous state skipped its end screenshot (noScreenshots): unhide.
+                minecraft.options.chatVisibility().set(savedChatVisibility);
+                savedChatVisibility = null;
+            }
             if (ModernOptConfig.ENABLED.get()) {
                 ModernOPT.LOG.info("[BENCH] state {} | {} | {} | MSAA {} | shadows {}",
                         STATES[state], RenderPipeline.activeUpscalerLabel(),
@@ -461,6 +505,21 @@ public final class SelfTest {
             pairState = null;
             RenderPipeline.setShadowProbe(false);
             logStats(STATES[state]);
+            // Wipe echoed command errors (empty-selector kills etc.) BEFORE the last
+            // frame renders: the end screenshot is taken from the rendered target,
+            // so clearing at capture time would be one frame too late.
+            Minecraft clearClient = Minecraft.getInstance();
+            if (clearClient != null && clearClient.gui != null) {
+                clearClient.gui.getChat().clearMessages(true);
+            }
+            // The end screenshot is taken from the already-rendered main target, so
+            // chat must be hidden BEFORE the last frame renders, not at capture.
+            Minecraft hideClient = Minecraft.getInstance();
+            if (hideClient != null && hideClient.options != null) {
+                savedChatVisibility = hideClient.options.chatVisibility().get();
+                hideClient.options.chatVisibility().set(
+                        net.minecraft.world.entity.player.ChatVisiblity.HIDDEN);
+            }
             pendingShotState = STATES[state];
             pendingShotPhase = "end";
         }
@@ -584,8 +643,7 @@ public final class SelfTest {
             return;
         }
         try {
-            if (phase.equals("end") && minecraft.player != null) {
-                ModernOPT.LOG.info("[BENCH] end pose {} yaw={} prevYaw={} pitch={} prevPitch={} x={} z={}",
+            if (phase.equals("end") && minecraft.player != null) {                ModernOPT.LOG.info("[BENCH] end pose {} yaw={} prevYaw={} pitch={} prevPitch={} x={} z={}",
                         stateName, minecraft.player.getYRot(), minecraft.player.yRotO,
                         minecraft.player.getXRot(), minecraft.player.xRotO,
                         String.format("%.1f", minecraft.player.getX()),
@@ -593,6 +651,15 @@ public final class SelfTest {
             }
             java.nio.file.Path dir = minecraft.gameDirectory.toPath().resolve("screenshots");
             java.nio.file.Files.createDirectories(dir);
+            if (phase.equals("end")) {
+                // Chat was hidden for the whole state and the error backlog was
+                // cleared before the last frame rendered, so the capture is clean.
+                // Restore the player's setting (memory only, never saved).
+                if (savedChatVisibility != null) {
+                    minecraft.options.chatVisibility().set(savedChatVisibility);
+                    savedChatVisibility = null;
+                }
+            }
             com.mojang.blaze3d.pipeline.RenderTarget target = minecraft.getMainRenderTarget();
             com.mojang.blaze3d.platform.NativeImage image =
                     net.minecraft.client.Screenshot.takeScreenshot(target);
@@ -1144,6 +1211,20 @@ public final class SelfTest {
         return end == 0 ? 0 : Integer.parseInt(value.substring(0, end));
     }
 
+    /** Integer directly after a suffix marker (e.g. the 2 in "!reactiveT2"), or 0. */
+    private static int percentAfter(String name, String marker) {
+        int index = name.indexOf(marker);
+        if (index < 0) {
+            return 0;
+        }
+        return digits(name.substring(index + marker.length()));
+    }
+
+    /** Hundredths as a fraction string for a system property (e.g. 2 -> "0.02"). */
+    private static String formatHundredths(int hundredths) {
+        return Double.toString(Math.max(0, hundredths) / 100.0);
+    }
+
     /** First decimal number in the string, or 0. */
     private static double decimal(String value) {
         int end = 0;
@@ -1264,6 +1345,231 @@ public final class SelfTest {
                 hizboxX1, hizboxY1, hizboxZ1, hizboxX2, hizboxY2, hizboxZ2);
         ModernOPT.LOG.info("[BENCH] hizbox stash restored {} {} {} {} {} {}",
                 stashX1, hizboxY1, hizboxZ1, stashX2, hizboxY2, hizboxZ2);
+    }
+
+    /**
+     * Builds the {@code !pond} water proof pool: a 7x7 water sheet 4..10 blocks ahead
+     * of the player ({@code -X}, facing yaw 90), set into a 9x9 dirt platform so the
+     * local meadow relief cannot matter: the platform flattens dips (no outflow under
+     * the rim) and shaves bumps (no dry spots), and the player stands on untouched
+     * ground 3 blocks clear of it, so drift and photobombs are impossible. Every fill
+     * is guaranteed to change blocks (no empty-fill chat errors). Non-destructive:
+     * the original terrain is stashed 64 blocks {@code +X} and restored on clear.
+     */
+    private static void buildPondPool(Minecraft minecraft) {
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        if (pondPlaced) {
+            minecraft.player.setYRot(90.0F);
+            minecraft.player.setXRot(0.0F);
+            return;
+        }
+        int px = minecraft.player.getBlockX();
+        int py = minecraft.player.getBlockY();
+        int pz = minecraft.player.getBlockZ();
+        pondX1 = px - 10;
+        pondX2 = px - 4;
+        pondY = py;
+        pondZ1 = pz - 3;
+        pondZ2 = pz + 3;
+        pondPlaced = true;
+        minecraft.player.connection.sendCommand("gamerule sendCommandFeedback false");
+        // 9x9 platform rim around the 7x7 basin.
+        int rx1 = pondX1 - 1;
+        int rx2 = pondX2 + 1;
+        int rz1 = pondZ1 - 1;
+        int rz2 = pondZ2 + 1;
+        int sx1 = rx1 + 64;
+        int sx2 = rx2 + 64;
+        // Stash 4 layers (basin floor + two platform layers + air above): 324 blocks.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                rx1, pondY - 2, rz1, rx2, pondY + 1, rz2, sx1, pondY - 2, rz1));
+        // Solid dirt base: replaces hills and fills dips, always changes blocks.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:dirt",
+                rx1, pondY - 2, rz1, rx2, pondY - 1, rz2));
+        // Turf the rim ring so the platform reads as meadow, not a dirt patch.
+        // Each edge replaces fresh dirt, so none of these can error out.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:grass_block",
+                rx1, pondY - 1, rz1, rx2, pondY - 1, rz1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:grass_block",
+                rx1, pondY - 1, rz2, rx2, pondY - 1, rz2));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:grass_block",
+                rx1, pondY - 1, rz1 + 1, rx1, pondY - 1, rz2 - 1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:grass_block",
+                rx2, pondY - 1, rz1 + 1, rx2, pondY - 1, rz2 - 1));
+        // Air out the 7x7 basin above the floor (the floor row stays dirt).
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:air",
+                pondX1, pondY - 1, pondZ1, pondX2, pondY + 1, pondZ2));
+        // The sheet: bottom basin layer only, walled in by platform dirt.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:water",
+                pondX1, pondY - 1, pondZ1, pondX2, pondY - 1, pondZ2));
+        minecraft.player.setYRot(90.0F);
+        minecraft.player.setXRot(0.0F);
+        ModernOPT.LOG.info("[BENCH] pond built {} {} {} {} {}", pondX1, pondY, pondZ1, pondX2, pondZ2);
+    }
+
+    /** Restores the stashed terrain over the {@code !pond} pool (and any {@code !dive} column). */
+    private static void clearPondPool(Minecraft minecraft) {
+        if (!pondPlaced) {
+            return;
+        }
+        pondPlaced = false;
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            pondDived = false;
+            return;
+        }
+        if (pondDived) {
+            // The dive column stands in the basin centre: remove it first. It always
+            // contains water (we built it), so this fill cannot error out.
+            int ix = (pondX1 + pondX2) / 2;
+            int iz = (pondZ1 + pondZ2) / 2;
+            minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                    "fill %d %d %d %d %d %d minecraft:air",
+                    ix - 1, pondY - 1, iz - 1, ix + 1, pondY + 1, iz + 1));
+            pondDived = false;
+        }
+        // Platform rim around the basin.
+        int rx1 = pondX1 - 1;
+        int rx2 = pondX2 + 1;
+        int rz1 = pondZ1 - 1;
+        int rz2 = pondZ2 + 1;
+        int sx1 = rx1 + 64;
+        int sx2 = rx2 + 64;
+        // Dirt + water are always present, so this sweep cannot error out.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:air",
+                rx1, pondY - 2, rz1, rx2, pondY + 1, rz2));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                sx1, pondY - 2, rz1, sx2, pondY + 1, rz2, rx1, pondY - 2, rz1));
+        ModernOPT.LOG.info("[BENCH] pond cleared {} {} {} {} {}", pondX1, pondY, pondZ1, pondX2, pondZ2);
+    }
+
+    /**
+     * Builds the {@code !glass} stained-glass wall: 1x4x5 of red stained glass
+     * 8 blocks ahead ({@code -X}), casting a tinted shadow for the
+     * {@code shadowcolor0} path. Stashed/restored like the pond.
+     */
+    private static void buildGlassWall(Minecraft minecraft) {
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        if (glassPlaced) {
+            minecraft.player.setYRot(90.0F);
+            minecraft.player.setXRot(0.0F);
+            return;
+        }
+        int px = minecraft.player.getBlockX();
+        int py = minecraft.player.getBlockY();
+        int pz = minecraft.player.getBlockZ();
+        glassX = px - 8;
+        glassY1 = py;
+        glassY2 = py + 3;
+        glassZ1 = pz - 2;
+        glassZ2 = pz + 2;
+        glassPlaced = true;
+        minecraft.player.connection.sendCommand("gamerule sendCommandFeedback false");
+        int sx = glassX + 64;
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                glassX, glassY1, glassZ1, glassX, glassY2, glassZ2, sx, glassY1, glassZ1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:red_stained_glass",
+                glassX, glassY1, glassZ1, glassX, glassY2, glassZ2));
+        minecraft.player.setYRot(90.0F);
+        minecraft.player.setXRot(0.0F);
+        ModernOPT.LOG.info("[BENCH] glass wall built {} {} {} {}", glassX, glassY1, glassZ1, glassY2);
+    }
+
+    /** Restores the stashed terrain over the {@code !glass} wall. */
+    private static void clearGlassWall(Minecraft minecraft) {
+        if (!glassPlaced) {
+            return;
+        }
+        glassPlaced = false;
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        int sx = glassX + 64;
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:air",
+                glassX, glassY1, glassZ1, glassX, glassY2, glassZ2));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                sx, glassY1, glassZ1, sx, glassY2, glassZ2, glassX, glassY1, glassZ1));
+        ModernOPT.LOG.info("[BENCH] glass wall cleared {}", glassX);
+    }
+
+    /**
+     * Builds the {@code !torch} blocklight proof: a 3x3 stone slab 6 blocks ahead
+     * with two torches, so the night term has a real warm source in frame.
+     */
+    private static void buildTorchStand(Minecraft minecraft) {
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        if (torchPlaced) {
+            minecraft.player.setYRot(90.0F);
+            minecraft.player.setXRot(0.0F);
+            return;
+        }
+        int px = minecraft.player.getBlockX();
+        int py = minecraft.player.getBlockY();
+        int pz = minecraft.player.getBlockZ();
+        torchX1 = px - 8;
+        torchX2 = px - 6;
+        torchY1 = py;
+        torchY2 = py + 2;
+        torchZ1 = pz - 1;
+        torchZ2 = pz + 1;
+        torchPlaced = true;
+        minecraft.player.connection.sendCommand("gamerule sendCommandFeedback false");
+        int sx1 = torchX1 + 64;
+        int sx2 = torchX2 + 64;
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                torchX1, torchY1, torchZ1, torchX2, torchY2, torchZ2, sx1, torchY1, torchZ1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:stone",
+                torchX1, torchY1, torchZ1, torchX2, torchY1, torchZ2));
+        // No air pre-fill: filling air with air errors out. The slab top is fresh
+        // stone, so both torches land on free spots.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "setblock %d %d %d minecraft:torch", torchX1, torchY1 + 1, torchZ1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "setblock %d %d %d minecraft:torch", torchX2, torchY1 + 1, torchZ2));
+        minecraft.player.setYRot(90.0F);
+        minecraft.player.setXRot(0.0F);
+        ModernOPT.LOG.info("[BENCH] torch stand built {} {} {}", torchX1, torchY1, torchZ1);
+    }
+
+    /** Restores the stashed terrain over the {@code !torch} stand. */
+    private static void clearTorchStand(Minecraft minecraft) {
+        if (!torchPlaced) {
+            return;
+        }
+        torchPlaced = false;
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        int sx1 = torchX1 + 64;
+        int sx2 = torchX2 + 64;
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:air",
+                torchX1, torchY1, torchZ1, torchX2, torchY2, torchZ2));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                sx1, torchY1, torchZ1, sx2, torchY2, torchZ2, torchX1, torchY1, torchZ1));
+        ModernOPT.LOG.info("[BENCH] torch stand cleared {}", torchX1);
     }
 
     /**
@@ -1394,6 +1700,20 @@ public final class SelfTest {
         // history then sees no jitter-driven variation between frames.
         System.setProperty("modernopt.bench.fixedJitter",
                 name.contains("!fixedjitter") ? "true" : "false");
+        // Audit-only switches for the MSR2 quality track (reactive mask, dilated motion
+        // vectors, chroma-clamped blend, luma-only RCAS). Defaults keep legacy behaviour.
+        // Numeric forms: !reactiveT< hundredths (e.g. !reactiveT2 = 0.02),
+        // !reactiveS< hundredths (e.g. !reactiveS5 = 0.05).
+        System.setProperty("modernopt.bench.reactiveThreshold",
+                formatHundredths(percentAfter(name, "!reactiveT")));
+        System.setProperty("modernopt.bench.reactiveStrength",
+                formatHundredths(percentAfter(name, "!reactiveS")));
+        System.setProperty("modernopt.bench.motionDilate",
+                name.contains("!dilate") ? "true" : "false");
+        System.setProperty("modernopt.bench.chromaClamp",
+                name.contains("!cclamp") ? "true" : "false");
+        System.setProperty("modernopt.bench.rcasLuma",
+                name.contains("!luma") ? "true" : "false");
         // Without either suffix the configured value is left alone, so a whole-window run can be
         // described once in the config and used for every state.
         ModernOptConfig.MSR2_LANCZOS.set(!name.contains("!nolanczos"));
@@ -1460,6 +1780,38 @@ public final class SelfTest {
                 minecraft.player.connection.sendCommand("time set 13000");
             }
         }
+        if (name.contains("!morn")) {
+            Minecraft m2 = Minecraft.getInstance();
+            if (m2.level != null) { m2.level.setDayTime(3000L); }
+            if (m2.player != null && m2.player.connection != null) {
+                m2.player.connection.sendCommand("gamerule doDaylightCycle false");
+                m2.player.connection.sendCommand("time set 3000");
+            }
+        }
+        if (name.contains("!night")) {
+            Minecraft m3 = Minecraft.getInstance();
+            if (m3.level != null) { m3.level.setDayTime(18000L); }
+            if (m3.player != null && m3.player.connection != null) {
+                m3.player.connection.sendCommand("gamerule doDaylightCycle false");
+                m3.player.connection.sendCommand("time set 18000");
+            }
+        }
+        if (name.contains("!dawn")) {
+            Minecraft m4 = Minecraft.getInstance();
+            if (m4.level != null) { m4.level.setDayTime(2000L); }
+            if (m4.player != null && m4.player.connection != null) {
+                m4.player.connection.sendCommand("gamerule doDaylightCycle false");
+                m4.player.connection.sendCommand("time set 2000");
+            }
+        }
+        if (name.contains("!dusk")) {
+            Minecraft m5 = Minecraft.getInstance();
+            if (m5.level != null) { m5.level.setDayTime(11500L); }
+            if (m5.player != null && m5.player.connection != null) {
+                m5.player.connection.sendCommand("gamerule doDaylightCycle false");
+                m5.player.connection.sendCommand("time set 11500");
+            }
+        }
         int hudIndex = name.indexOf("!hud");
         if (hudIndex >= 0) {
             int hudPercent = digits(name.substring(hudIndex + 4));
@@ -1474,6 +1826,23 @@ public final class SelfTest {
             cameraType = net.minecraft.client.CameraType.THIRD_PERSON_FRONT;
         }
         Minecraft.getInstance().options.setCameraType(cameraType);
+        // Product shots must never carry the F3 overlay, however it got toggled.
+        // The overlay class only exposes a blind toggle, so read its boolean flag
+        // reflectively and toggle solely when it is actually showing.
+        try {
+            Object overlay = Minecraft.getInstance().gui.getDebugOverlay();
+            for (java.lang.reflect.Field flag : overlay.getClass().getDeclaredFields()) {
+                if (flag.getType() == boolean.class
+                        && flag.getName().toLowerCase(java.util.Locale.ROOT).contains("ebug")) {
+                    flag.setAccessible(true);
+                    if (flag.getBoolean(overlay)) {
+                        overlay.getClass().getMethod("showDebugScreen").invoke(overlay);
+                    }
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         if ("OFF".equals(mode)) {
             ModernOptConfig.ENABLED.set(false);
             ModernOptConfig.SHOW_OVERLAY.set(false);
@@ -1521,6 +1890,42 @@ public final class SelfTest {
                 noAnimClient.player.connection.sendCommand("tick freeze");
                 noAnimClient.player.connection.sendCommand("weather clear");
                 noAnimClient.player.connection.sendCommand("gamerule randomTickSpeed 0");
+                noAnimClient.player.connection.sendCommand("gamerule sendCommandFeedback false");
+                // Static states must be deterministic: natural mob spawns and drops that
+                // accumulated between runs (e.g. pigs left over from !mob states, meadow
+                // livestock wandering into frame, or drops during world load) would
+                // otherwise leak into screenshots and SSIM. !mob states do not use
+                // !noanim, so their test pig is unaffected.
+                // Every command below is wrapped so it can NEVER print: under frozen
+                // ticks the server flushes the queue late, and a bare failing selector
+                // would echo red errors into the end screenshot. `execute if` failing
+                // is silent; the inner command only runs (and always succeeds) when
+                // its target exists.
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:pig] run kill @e[type=minecraft:pig]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:item] run kill @e[type=minecraft:item]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:sheep] run kill @e[type=minecraft:sheep]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:cow] run kill @e[type=minecraft:cow]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:chicken] run kill @e[type=minecraft:chicken]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:zombie] run kill @e[type=minecraft:zombie]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:skeleton] run kill @e[type=minecraft:skeleton]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:spider] run kill @e[type=minecraft:spider]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:creeper] run kill @e[type=minecraft:creeper]");
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @e[type=minecraft:enderman] run kill @e[type=minecraft:enderman]");
+                // Drops vacuumed into the inventory would sit in the hotbar and pop up
+                // pickup toasts over the product shots. Wipe them, but only when the
+                // inventory is non-empty (a bare clear errors on empty hands).
+                noAnimClient.player.connection.sendCommand(
+                        "execute if entity @s[nbt={Inventory:[{}]}] run clear @s");
             }
         } else {
             restoreNoAnimOptions(noAnimClient);
@@ -1626,6 +2031,21 @@ public final class SelfTest {
             // Do not leak the dirt occluder into the next state's screenshots.
             clearHizboxWall(Minecraft.getInstance());
         }
+        boolean wasPond = benchPond;
+        benchPond = name.contains("!pond");
+        if (wasPond && !benchPond) {
+            clearPondPool(Minecraft.getInstance());
+        }
+        boolean wasGlass = benchGlass;
+        benchGlass = name.contains("!glass");
+        if (wasGlass && !benchGlass) {
+            clearGlassWall(Minecraft.getInstance());
+        }
+        boolean wasTorch = benchTorch;
+        benchTorch = name.contains("!torch");
+        if (wasTorch && !benchTorch) {
+            clearTorchStand(Minecraft.getInstance());
+        }
         // Every static AA state starts from the same pose, even if the mouse moved during the
         // previous state. Pan/walk/up states keep their explicit camera handling.
         Minecraft cameraClient = Minecraft.getInstance();
@@ -1639,6 +2059,59 @@ public final class SelfTest {
             // occluder in front of the camera. Runs before the !mob spawn so the pig uses
             // the same wall-facing look direction.
             buildHizboxWall(Minecraft.getInstance());
+        }
+        if (benchPond) {
+            buildPondPool(Minecraft.getInstance());
+        }
+        if (benchGlass) {
+            buildGlassWall(Minecraft.getInstance());
+        }
+        if (benchTorch) {
+            buildTorchStand(Minecraft.getInstance());
+        }
+        if (name.contains("!drain") && Minecraft.getInstance().player != null
+                && Minecraft.getInstance().player.connection != null) {
+            // One-shot janitor: turn every water block in a 41x9x41 box around the
+            // player back into air. Selective replace, so terrain, trees and builds
+            // are untouched. Recovers the meadow after a proof pool misbehaved.
+            int px = Minecraft.getInstance().player.getBlockX();
+            int py = Minecraft.getInstance().player.getBlockY();
+            int pz = Minecraft.getInstance().player.getBlockZ();
+            Minecraft.getInstance().player.connection.sendCommand(
+                    "gamerule sendCommandFeedback false");
+            for (String fluid : new String[]{"minecraft:water", "minecraft:flowing_water"}) {
+                Minecraft.getInstance().player.connection.sendCommand(String.format(
+                        java.util.Locale.ROOT,
+                        "fill %d %d %d %d %d %d minecraft:air replace %s",
+                        px - 20, py - 4, pz - 20, px + 20, py + 4, pz + 20, fluid));
+            }
+        }
+        if (name.contains("!dive") && pondPlaced && Minecraft.getInstance().player != null
+                && Minecraft.getInstance().player.connection != null) {
+            // Sink the eyes into the basin for the underwater-fog path: raise a 3x3
+            // water column in the basin centre, then stand the player inside it.
+            double cx = (pondX1 + pondX2) * 0.5 + 0.5;
+            double cz = (pondZ1 + pondZ2) * 0.5 + 0.5;
+            int ix = (pondX1 + pondX2) / 2;
+            int iz = (pondZ1 + pondZ2) / 2;
+            Minecraft.getInstance().player.connection.sendCommand(String.format(
+                    java.util.Locale.ROOT, "fill %d %d %d %d %d %d minecraft:water",
+                    ix - 1, pondY - 1, iz - 1, ix + 1, pondY + 1, iz + 1));
+            pondDived = true;
+            Minecraft.getInstance().player.connection.sendCommand(String.format(
+                    java.util.Locale.ROOT, "tp %.1f %.1f %.1f", cx, pondY - 0.7, cz));
+        }
+        // Product-shot hygiene, part 1: the end screenshot is taken from the
+        // already-rendered target, so suppress command-echo lines for the WHOLE
+        // state, not just the last frame. Restored after the end capture (part 2
+        // in saveScreenshot) and defensively at the next state start.
+        Minecraft hideChat = Minecraft.getInstance();
+        if (hideChat != null && hideChat.options != null
+                && hideChat.options.chatVisibility().get()
+                        != net.minecraft.world.entity.player.ChatVisiblity.HIDDEN) {
+            savedChatVisibility = hideChat.options.chatVisibility().get();
+            hideChat.options.chatVisibility().set(
+                    net.minecraft.world.entity.player.ChatVisiblity.HIDDEN);
         }
         if (benchMob && Minecraft.getInstance().player != null
                 && Minecraft.getInstance().player.connection != null) {

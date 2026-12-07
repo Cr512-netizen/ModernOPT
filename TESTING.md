@@ -78,6 +78,15 @@ State suffixes used by the harness:
 | `!fixedjitter` | Freezes MSR2's R2 sequence at one sub-pixel offset every frame; the control for the animated-jitter test. |
 | `!phaseN` | Offsets the R2 sequence at state start (0-63) so several screenshots sample different jitter phases. |
 | `!sunset` | Sets the server time to 13000. |
+| `!dawn` | Sets the server time to 2000 (low eastern sun, for in-frame god rays). |
+| `!dusk` | Sets the server time to 11000 (low western sun, for in-frame god rays). |
+| `!pond` | Builds a 7x7 water sheet ahead of the player for SSR/fresnel proofs; restored on exit. |
+| `!dive` | Teleports the eyes into the `!pond` sheet for the underwater-fog path. |
+| `!glass` | Builds a red stained-glass wall ahead of the player for coloured-shadow proofs. |
+| `!torch` | Builds a stone slab with two torches for night blocklight proofs. |
+| `!drain` | One-shot janitor: replaces all water in a 41x9x41 box around the player with air (selective replace, terrain untouched). |
+| `!morn` | Sets the server time to 3000 (morning golden hour, low eastern sun). |
+| `!night` | Sets the server time to 18000 (midnight, for moon/stars/blocklight checks). |
 | `!reload` | Closes and rebuilds the mod's shader programs at state start. |
 | `!pairs` | Saves four consecutive frames (p40..p43) for flicker inspection and logs the shadow depth-texture hash plus the shadow-fed custom images kept on held frames, so a cleared map or a dropped custom image is visible even when animated foliage or clouds dominate the screenshots. |
 | `!mob` | Summons a pig in front of the player for temporal ghosting and flying-entity checks. |

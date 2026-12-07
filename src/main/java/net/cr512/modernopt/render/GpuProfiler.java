@@ -32,7 +32,15 @@ public final class GpuProfiler {
     public static final int HUD = 7;
     public static final int PRESENT = 8;
     public static final int FRAME = 9;
-    private static final int SECTIONS = 10;
+    /**
+     * MSR2 temporal sub-passes, nested inside {@link #UPSCALE}. Appended after the
+     * original ten so every existing index (and every existing JSON key) is unchanged;
+     * the benchmark report only gains new optional keys.
+     */
+    public static final int MSR_DEJIT = 10;
+    public static final int MSR_COMPUTE = 11;
+    public static final int MSR_RCAS = 12;
+    private static final int SECTIONS = 13;
     private static final int RING = 3;
 
     /**
@@ -100,6 +108,22 @@ public final class GpuProfiler {
     private static int totalCpuWorldSamples;
     private static double totalPresentCpuMs;
     private static int totalPresentCpuSamples;
+    /** CPU wall time for the MSR2 sub-passes (profile mode only, never in the base schema). */
+    private static long cpuMsrDejitStart;
+    private static double cpuMsrDejitAccumMs;
+    private static int cpuMsrDejitSamples;
+    private static double totalCpuMsrDejitMs;
+    private static int totalCpuMsrDejitSamples;
+    private static long cpuMsrComputeStart;
+    private static double cpuMsrComputeAccumMs;
+    private static int cpuMsrComputeSamples;
+    private static double totalCpuMsrComputeMs;
+    private static int totalCpuMsrComputeSamples;
+    private static long cpuMsrRcasStart;
+    private static double cpuMsrRcasAccumMs;
+    private static int cpuMsrRcasSamples;
+    private static double totalCpuMsrRcasMs;
+    private static int totalCpuMsrRcasSamples;
 
     private GpuProfiler() {
     }
@@ -239,6 +263,63 @@ public final class GpuProfiler {
         presentStartNanos = 0L;
     }
 
+    /** Marks the start of the MSR2 de-jitter prepass CPU work (profile mode only). */
+    public static void beginCpuMsrDejit() {
+        if (PROFILE) {
+            cpuMsrDejitStart = System.nanoTime();
+        }
+    }
+
+    public static void endCpuMsrDejit() {
+        if (!PROFILE || cpuMsrDejitStart == 0L) {
+            return;
+        }
+        double elapsed = (System.nanoTime() - cpuMsrDejitStart) / 1_000_000.0;
+        cpuMsrDejitAccumMs += elapsed;
+        cpuMsrDejitSamples++;
+        totalCpuMsrDejitMs += elapsed;
+        totalCpuMsrDejitSamples++;
+        cpuMsrDejitStart = 0L;
+    }
+
+    /** Marks the start of the MSR2 temporal compute dispatch CPU work (profile mode only). */
+    public static void beginCpuMsrCompute() {
+        if (PROFILE) {
+            cpuMsrComputeStart = System.nanoTime();
+        }
+    }
+
+    public static void endCpuMsrCompute() {
+        if (!PROFILE || cpuMsrComputeStart == 0L) {
+            return;
+        }
+        double elapsed = (System.nanoTime() - cpuMsrComputeStart) / 1_000_000.0;
+        cpuMsrComputeAccumMs += elapsed;
+        cpuMsrComputeSamples++;
+        totalCpuMsrComputeMs += elapsed;
+        totalCpuMsrComputeSamples++;
+        cpuMsrComputeStart = 0L;
+    }
+
+    /** Marks the start of the MSR2 RCAS present CPU work (profile mode only). */
+    public static void beginCpuMsrRcas() {
+        if (PROFILE) {
+            cpuMsrRcasStart = System.nanoTime();
+        }
+    }
+
+    public static void endCpuMsrRcas() {
+        if (!PROFILE || cpuMsrRcasStart == 0L) {
+            return;
+        }
+        double elapsed = (System.nanoTime() - cpuMsrRcasStart) / 1_000_000.0;
+        cpuMsrRcasAccumMs += elapsed;
+        cpuMsrRcasSamples++;
+        totalCpuMsrRcasMs += elapsed;
+        totalCpuMsrRcasSamples++;
+        cpuMsrRcasStart = 0L;
+    }
+
     /** Logs averaged phase timings roughly every 2 seconds. */
     public static void maybeLog() {
         if (!ENABLED) {
@@ -298,6 +379,12 @@ public final class GpuProfiler {
                 .append(samples[FINAL]).append(")\n");
         tree.append("[BENCH][GPU]   upscale ").append(average(UPSCALE)).append(" ms (")
                 .append(samples[UPSCALE]).append(")\n");
+        tree.append("[BENCH][GPU]     msrDejit ").append(average(MSR_DEJIT)).append(" ms (")
+                .append(samples[MSR_DEJIT]).append(")\n");
+        tree.append("[BENCH][GPU]     msrCompute ").append(average(MSR_COMPUTE)).append(" ms (")
+                .append(samples[MSR_COMPUTE]).append(")\n");
+        tree.append("[BENCH][GPU]     msrRcas ").append(average(MSR_RCAS)).append(" ms (")
+                .append(samples[MSR_RCAS]).append(")\n");
         tree.append("[BENCH][GPU]   hud ").append(average(HUD)).append(" ms (")
                 .append(samples[HUD]).append(")\n");
         tree.append("[BENCH][GPU]   presentGpu ").append(average(PRESENT)).append(" ms (")
@@ -334,6 +421,18 @@ public final class GpuProfiler {
                 cpuUpscaleSamples,
                 format(cpuHudSamples == 0 ? 0 : cpuHudAccumMs / cpuHudSamples),
                 cpuHudSamples, averagePresentCpu(), presentCpuSamples);
+        // MSR2 temporal sub-passes: separate line so existing parsers never break.
+        ModernOPT.LOG.info("[BENCH][MSR] gpu dejit {} ms ({}), compute {} ms ({}), rcas {} ms ({}); "
+                        + "cpu dejit {} ms ({}), compute {} ms ({}), rcas {} ms ({})",
+                average(MSR_DEJIT), samples[MSR_DEJIT],
+                average(MSR_COMPUTE), samples[MSR_COMPUTE],
+                average(MSR_RCAS), samples[MSR_RCAS],
+                format(cpuMsrDejitSamples == 0 ? 0 : cpuMsrDejitAccumMs / cpuMsrDejitSamples),
+                cpuMsrDejitSamples,
+                format(cpuMsrComputeSamples == 0 ? 0 : cpuMsrComputeAccumMs / cpuMsrComputeSamples),
+                cpuMsrComputeSamples,
+                format(cpuMsrRcasSamples == 0 ? 0 : cpuMsrRcasAccumMs / cpuMsrRcasSamples),
+                cpuMsrRcasSamples);
         cpuWorldAccumMs = 0;
         cpuWorldSamples = 0;
         cpuUpscaleAccumMs = 0;
@@ -342,6 +441,12 @@ public final class GpuProfiler {
         cpuHudSamples = 0;
         presentCpuAccumMs = 0;
         presentCpuSamples = 0;
+        cpuMsrDejitAccumMs = 0;
+        cpuMsrDejitSamples = 0;
+        cpuMsrComputeAccumMs = 0;
+        cpuMsrComputeSamples = 0;
+        cpuMsrRcasAccumMs = 0;
+        cpuMsrRcasSamples = 0;
         for (int section = 0; section < SECTIONS; section++) {
             accumMs[section] = 0;
             samples[section] = 0;
@@ -377,6 +482,12 @@ public final class GpuProfiler {
         cpuUpscaleSamples = 0;
         cpuHudAccumMs = 0;
         cpuHudSamples = 0;
+        cpuMsrDejitAccumMs = 0;
+        cpuMsrDejitSamples = 0;
+        cpuMsrComputeAccumMs = 0;
+        cpuMsrComputeSamples = 0;
+        cpuMsrRcasAccumMs = 0;
+        cpuMsrRcasSamples = 0;
         resetTotals();
         lastLogNanos = System.nanoTime();
     }
@@ -400,6 +511,12 @@ public final class GpuProfiler {
         totalCpuHudSamples = 0;
         totalPresentCpuMs = 0.0;
         totalPresentCpuSamples = 0;
+        totalCpuMsrDejitMs = 0.0;
+        totalCpuMsrDejitSamples = 0;
+        totalCpuMsrComputeMs = 0.0;
+        totalCpuMsrComputeSamples = 0;
+        totalCpuMsrRcasMs = 0.0;
+        totalCpuMsrRcasSamples = 0;
     }
 
     /** Deletes the GL query objects on shutdown. */
@@ -427,6 +544,10 @@ public final class GpuProfiler {
         result.put("upscaleCpu", averageTotal(totalCpuUpscaleMs, totalCpuUpscaleSamples));
         result.put("hudCpu", averageTotal(totalCpuHudMs, totalCpuHudSamples));
         result.put("presentCpu", averageTotal(totalPresentCpuMs, totalPresentCpuSamples));
+        // New optional keys only: existing parsers keep working, profile runs gain the split.
+        result.put("msrDejitCpu", averageTotal(totalCpuMsrDejitMs, totalCpuMsrDejitSamples));
+        result.put("msrComputeCpu", averageTotal(totalCpuMsrComputeMs, totalCpuMsrComputeSamples));
+        result.put("msrRcasCpu", averageTotal(totalCpuMsrRcasMs, totalCpuMsrRcasSamples));
         return result;
     }
 
@@ -438,8 +559,10 @@ public final class GpuProfiler {
     public static java.util.Map<String, Double> snapshotStages() {
         java.util.Map<String, Double> result = new java.util.LinkedHashMap<>();
         String[] names = {"renderGpu", "world", "upscale", "shadowDrawn", "composite",
-                "final", "terrain", "sky", "hud", "presentGpu"};
-        int[] order = {FRAME, WORLD, UPSCALE, SHADOW, COMPOSITE, FINAL, TERRAIN, SKY, HUD, PRESENT};
+                "final", "terrain", "sky", "hud", "presentGpu",
+                "msrDejitGpu", "msrComputeGpu", "msrRcasGpu"};
+        int[] order = {FRAME, WORLD, UPSCALE, SHADOW, COMPOSITE, FINAL, TERRAIN, SKY, HUD, PRESENT,
+                MSR_DEJIT, MSR_COMPUTE, MSR_RCAS};
         for (int i = 0; i < order.length; i++) {
             int section = order[i];
             result.put(names[i], totalSamples[section] == 0

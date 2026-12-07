@@ -154,6 +154,16 @@ public final class RenderPipeline {
     private static int frameGenMotionTexture;
     private static int frameGenMotionWidth;
     private static int frameGenMotionHeight;
+    /**
+     * Frames remaining in the MSR2 pre-warm window after a scale/upscaler change. While
+     * positive, the frame-start path eagerly (re)allocates every MSR2 target at the current
+     * output size (history pair, current-colour buffer, Lanczos table) so the driver-side
+     * first-use cost lands here and not in the sampled frames. Counts down in the world-only
+     * and whole-window frame-start paths; pixel math is untouched.
+     */
+    private static int msrWarmupRemaining;
+    /** Length of the pre-warm window in frames; small on purpose (allocation, not convergence). */
+    private static final int MSR_WARMUP_FRAMES = 3;
     static {
         float phi = 1.324717957244746f; // plastic constant (real root of x^3 = x + 1)
         for (int i = 0; i < 64; i++) {
@@ -549,7 +559,7 @@ public final class RenderPipeline {
             lastLevel = minecraft.level;
             net.cr512.modernopt.framegen.FrameGenPipeline.invalidateHistory();
             resetHistory();
-            resetMsr2History();
+            resetMsr2HistoryAndWarmup();
             invalidateHiZ();
             lastUpscaler = null;
             // Do not carry a held shadow map across a dimension/world change.
@@ -564,6 +574,9 @@ public final class RenderPipeline {
             restoreWindowSizedMainTarget(minecraft);
             resetHistory();
             invalidateHiZ();
+            // Disabled means vanilla shadows (every frame). Keep the stats display honest:
+            // the effective interval is stale here (only refreshed on the enabled path).
+            shadowStatsInterval = 1.0;
             return;
         }
 
@@ -584,7 +597,7 @@ public final class RenderPipeline {
             lastWholeWindowPath = cachedScaleWholeWindow;
             lastFrameGenPath = cachedFrameGenEnabled;
             resetHistory();
-            resetMsr2History();
+            resetMsr2HistoryAndWarmup();
             invalidateHiZ();
         }
 
@@ -634,7 +647,7 @@ public final class RenderPipeline {
         if (iris != lastIris) {
             lastIris = iris;
             resetHistory();
-            resetMsr2History();
+            resetMsr2HistoryAndWarmup();
             invalidateHiZ();
         }
         int samples = cachedMsaaSamples;
@@ -696,8 +709,9 @@ public final class RenderPipeline {
             return;
         }
 
-        // Reset temporal history before allocating/reallocating the MSR2 targets. Resetting after
-        // ensureMSR2HistoryTargets() would destroy the freshly created ping-pong pair.
+        // The invalidation only clears the accumulation flags; the output-sized history
+        // pair is reused when the size still matches (see resetMsr2History), so invalidation
+        // before ensureMSR2HistoryTargets() never destroys a freshly created pair.
         int outputWidth = minecraft.getMainRenderTarget().width;
         int outputHeight = minecraft.getMainRenderTarget().height;
         boolean settingsChanged = requested != lastUpscaler
@@ -711,7 +725,7 @@ public final class RenderPipeline {
         rememberUpscalerSettings(requested);
         if (settingsChanged) {
             resetHistory();
-            resetMsr2History();
+            resetMsr2HistoryAndWarmup();
             invalidateHiZ();
         }
 
@@ -734,6 +748,10 @@ public final class RenderPipeline {
             msr2ThisFrame = true;
             msr2JitterThisFrame = msr2Temporal;
         }
+        // Pre-warm window: eagerly allocate every MSR2 target at the current output size so
+        // the first-use cost lands here instead of in the sampled frames. Pixel math below
+        // is untouched; the temporal gate above still decides whether this frame dispatches.
+        primeMsrTargets(outputWidth, outputHeight, msr2Temporal);
 
         scaled.setLinearFilter(requested != UpscalerType.NEAREST);
         // Plain spatial modes do not need the MSAA/FP16/history plumbing of ScaledRenderTarget.
@@ -939,10 +957,13 @@ public final class RenderPipeline {
             return projection;
         }
 
-        if (irisThisFrame && ModernOptSettings.msr2PackTaa()) {
+        if (irisThisFrame && ModernOptSettings.msr2PackTaa()
+                && !net.cr512.modernopt.compat.IrisCompat.isPairedPackActive()) {
             // The pack's temporal AA already resolves sub-pixel detail. Adding MSR2 jitter on
             // top makes both stages compensate the same offset and costs static sharpness.
             // MSR2 supplies jitter only when the user says the pack has TAA disabled.
+            // Exception: the paired pack ships no TAA of its own, so MSR2 must jitter
+            // even with packTaa left on.
             jitterX = 0.0F;
             jitterY = 0.0F;
             // The pack owns the jitter, but MSR2 still needs the captured pose to accumulate
@@ -1323,7 +1344,12 @@ public final class RenderPipeline {
      */
     private static void decideShadowFrame() {
         double interval = Math.max(1.0, shadowEffectiveInterval);
-        boolean forced = !shadowHoldHaveMap || shadowHoldForceDraw || shadowHoldFramebuffer <= 0
+        // Disabled mod must mean vanilla behaviour: draw every frame. The effective
+        // interval is only refreshed on the enabled path, so without this gate a stale
+        // default (2.0) would keep holding shadows in OFF runs while enabled states
+        // pay full-rate shadows.
+        boolean forced = !ModernOptSettings.enabled()
+                || !shadowHoldHaveMap || shadowHoldForceDraw || shadowHoldFramebuffer <= 0
                 || net.cr512.modernopt.compat.ShadowClearRegistry.holdDisabled()
                 || interval <= 1.0;
         double next = shadowHoldCarry + 1.0;
@@ -2328,8 +2354,12 @@ public final class RenderPipeline {
             // Release the large MSR2 history targets before growing the main target. Otherwise
             // the driver allocates the new attachments next to the old history and can place
             // them in a slower heap; BILINEAR-75 after MSR2-50 stayed ~35% slower until restart.
+            // This is the one path that must free (not just invalidate): the pre-warm below
+            // reallocates at the new output size after the resize.
             resetHistory();
+            destroyMSR2HistoryTargets();
             resetMsr2History();
+            requestMsrWarmup();
             invalidateHiZ();
             main.resize(size[0], size[1], Minecraft.ON_OSX);
             ModernOPT.LOG.info("[ModernOPT] whole-window scaling: main target {}x{} -> {}x{}",
@@ -2361,7 +2391,7 @@ public final class RenderPipeline {
                     cachedUpscaler, cachedRenderScale,
                     ModernOptSettings.msr2Lanczos() ? "on" : "off");
             resetHistory();
-            resetMsr2History();
+            resetMsr2HistoryAndWarmup();
             invalidateHiZ();
             loggedWholeWindowMsr2 = false;
             rememberUpscalerSettings(cachedUpscaler);
@@ -2373,7 +2403,7 @@ public final class RenderPipeline {
         if (irisThisFrame != lastIris) {
             lastIris = irisThisFrame;
             resetHistory();
-            resetMsr2History();
+            resetMsr2HistoryAndWarmup();
             invalidateHiZ();
             loggedWholeWindowMsr2 = false;
         }
@@ -2400,6 +2430,9 @@ public final class RenderPipeline {
         // With an Iris pack the world keeps the full MSR2 temporal path and the HUD gets its own
         // UI layer. Without a pack the old whole-frame spatial path is used: it is simpler and
         // avoids a second full-screen layer for a mode that has no pack post-processing.
+        // Pre-warm window (same as the world-only path): eagerly allocate every MSR2 target at
+        // the current output size so the first-use cost lands here, not in the sampled frames.
+        primeMsrTargets(windowWidth, windowHeight, msr2Temporal);
         // The main target is smaller than the window. Bind it with setViewport=true here: when a
         // GUI screen is open, vanilla does not rebind it before drawing the world behind the menu,
         // leaving a window-sized viewport on a small framebuffer and cropping the world to a corner.
@@ -2504,7 +2537,7 @@ public final class RenderPipeline {
                 applySmaa(output, main);
                 compositeWholeWindowUi(output);
                 output.unbindWrite();
-                presentWholeWindow(output.getColorTextureId(), output.width, output.height,
+                presentWholeWindow(output,
                         windowWidth, windowHeight);
                 presented = true;
                 loggedWholeWindowFallback = false;
@@ -2518,7 +2551,7 @@ public final class RenderPipeline {
             }
             main.unbindWrite();
             if (shaders != null && shaders.isValid()) {
-                presentWholeWindow(main.getColorTextureId(), main.width, main.height,
+                presentWholeWindow(main,
                         windowWidth, windowHeight);
             } else {
                 main.blitToScreen(windowWidth, windowHeight, true);
@@ -2557,17 +2590,33 @@ public final class RenderPipeline {
     }
 
     /** Draws the finished native-resolution whole-window image into the default framebuffer. */
-    private static void presentWholeWindow(int sourceTexture, int sourceWidth, int sourceHeight,
+    private static void presentWholeWindow(com.mojang.blaze3d.pipeline.RenderTarget source,
             int windowWidth, int windowHeight) {
+        // Fast present: the upscale already produced a native-size image, so this is a
+        // 1:1 copy. A driver blit avoids a shader bind plus a fullscreen-quad upload.
+        // No clear: the blit overwrites every pixel.
+        int srcFbo;
+        try {
+            srcFbo = source.frameBufferId;
+        } catch (Throwable ignored) {
+            srcFbo = 0;
+        }
+        if (srcFbo != 0 && source.width == windowWidth && source.height == windowHeight) {
+            org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER, srcFbo);
+            org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER, 0);
+            org.lwjgl.opengl.GL30C.glBlitFramebuffer(0, 0, source.width, source.height,
+                    0, 0, windowWidth, windowHeight,
+                    org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT, org.lwjgl.opengl.GL11C.GL_LINEAR);
+            org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER, 0);
+            org.lwjgl.opengl.GL11C.glViewport(0, 0, windowWidth, windowHeight);
+            return;
+        }
         org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER, 0);
         org.lwjgl.opengl.GL11C.glViewport(0, 0, windowWidth, windowHeight);
-        org.lwjgl.opengl.GL11C.glClearColor(0.0F, 0.0F, 0.0F, 1.0F);
-        org.lwjgl.opengl.GL11C.glClear(org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT
-                | org.lwjgl.opengl.GL11C.GL_DEPTH_BUFFER_BIT);
         if (shaders != null && shaders.isValid()) {
             ShaderLibrary.beginPassState();
-            ShaderLibrary.drawBlit(shaders.blit, sourceTexture, sourceWidth, sourceHeight,
-                    windowWidth, windowHeight);
+            ShaderLibrary.drawBlit(shaders.blit, source.getColorTextureId(),
+                    source.width, source.height, windowWidth, windowHeight);
             ShaderLibrary.endPassState();
         }
     }
@@ -2575,7 +2624,9 @@ public final class RenderPipeline {
     private static TextureTarget ensureWholeWindowOutput(int width, int height) {
         try {
             if (wholeWindowOutput == null) {
-                wholeWindowOutput = new TextureTarget(width, height, true, Minecraft.ON_OSX);
+                // Colour-only: the output is never sampled as depth, and a depth
+                // attachment would waste bandwidth on every upscale write.
+                wholeWindowOutput = new TextureTarget(width, height, false, Minecraft.ON_OSX);
                 wholeWindowOutput.setFilterMode(org.lwjgl.opengl.GL11C.GL_LINEAR);
             } else if (wholeWindowOutput.width != width || wholeWindowOutput.height != height) {
                 wholeWindowOutput.resize(width, height, Minecraft.ON_OSX);
@@ -3205,18 +3256,81 @@ public final class RenderPipeline {
 
     // ==================== MSR2 METHODS ====================
 
+    /**
+     * Invalidates the temporal accumulation without freeing the output-sized history pair.
+     * The allocation is reused when the next frames render at the same output size; only
+     * {@link #ensureMSR2HistoryTargets} resizes, and only on a real size change. This keeps
+     * a scale/upscaler toggle from paying a destroy/create hitch on the first sampled frame.
+     */
     private static void resetMsr2History() {
         msrHistoryValid = false;
         msrFrameIndex = 0;
         if (computeAvailable) {
-            // A destroyed/invalidated history texture must not stay attached to image units.
+            // An invalidated history texture must not stay attached to image units.
             Msr2TemporalCompute.unbindImage(0, MSR2HistoryTarget.COLOR_FORMAT);
             Msr2TemporalCompute.unbindImage(1, GL30C.GL_R16UI);
         }
-        if (msr2History != null) {
-            msr2History.destroy();
-            msr2History = null;
+    }
+
+    /** Same as {@link #resetMsr2History}, plus a short pre-warm window for the MSR2 targets. */
+    private static void resetMsr2HistoryAndWarmup() {
+        resetMsr2History();
+        requestMsrWarmup();
+    }
+
+    /** Starts the MSR2 pre-warm window; the next frames eagerly allocate every MSR2 target. */
+    private static void requestMsrWarmup() {
+        msrWarmupRemaining = MSR_WARMUP_FRAMES;
+    }
+
+    /** True while the first frames after a scale/upscaler change still pre-warm MSR2 targets. */
+    public static boolean isMsrWarmingUp() {
+        return msrWarmupRemaining > 0;
+    }
+
+    /**
+     * Eagerly allocates every target the temporal pass needs at the current output size
+     * (history pair, current-colour buffer, Lanczos table). Runs at frame start while the
+     * pre-warm window is open so the first-use cost never lands mid-sample. Never throws;
+     * pixel math is untouched.
+     *
+     * @param temporalExpected whether this frame can actually dispatch the temporal pass
+     *                         (the same &gt;1.11x + compute predicate the frame-start path
+     *                         uses). Spatial-only frames only drain the window and allocate
+     *                         nothing, so sub-1.11x scales never pay the history cost.
+     */
+    private static void primeMsrTargets(int outputWidth, int outputHeight, boolean temporalExpected) {
+        if (msrWarmupRemaining <= 0) {
+            return;
         }
+        msrWarmupRemaining--;
+        if (!temporalExpected || outputWidth <= 0 || outputHeight <= 0) {
+            return;
+        }
+        // Only MSR2 pays the output-sized history cost; other upscalers just drain the window.
+        if (!cachedMsrEnabled || cachedSsaa || !computeAvailable || msrComputeProgram == null) {
+            return;
+        }
+        try {
+            ensureMSR2HistoryTargets(outputWidth, outputHeight);
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.warn("[ModernOPT] MSR2 pre-warm: history allocation failed", throwable);
+            return;
+        }
+        try {
+            ensureMSR2CurrentColor(outputWidth, outputHeight);
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.warn("[ModernOPT] MSR2 pre-warm: current-colour allocation failed", throwable);
+        }
+        try {
+            ensureLanczosTable();
+        } catch (Throwable throwable) {
+            ModernOPT.LOG.warn("[ModernOPT] MSR2 pre-warm: Lanczos table build failed", throwable);
+        }
+        ModernOPT.LOG.info("[BENCH][MSR] warmup {}/{} at {}x{} (history {}, current {}, table {})",
+                MSR_WARMUP_FRAMES - msrWarmupRemaining, MSR_WARMUP_FRAMES,
+                outputWidth, outputHeight,
+                msr2History != null, msr2CurrentColor != null, lanczosTableTexture != 0);
     }
 
     private static void destroyMSR2HistoryTargets() {
@@ -4367,18 +4481,26 @@ public final class RenderPipeline {
             // EASU base for MSR2: reconstruct the jittered low-resolution frame once at output
             // resolution, then let the temporal pass reuse that image. This is cheaper than the
             // 6x6 Lanczos kernel and much sharper than a plain bilinear fetch.
-            ensureMSR2CurrentColor(outWidth, outHeight);
-            ShaderLibrary.beginPassState();
+            // Profile-only timings around the prepass; uniforms and draws are untouched.
+            GpuProfiler.begin(GpuProfiler.MSR_DEJIT);
+            GpuProfiler.beginCpuMsrDejit();
             try {
-                msr2CurrentColor.bindWrite(true);
-                // The temporal history is unjittered, so the prepass must reconstruct the current
-                // frame at its unjittered positions: shift the source sampling by the jitter
-                // offset, exactly like the Lanczos kernel does inside the compute pass.
-                setUniform2f(library.easu, "Jitter", jitterX, jitterY);
-                drawFilterSingle(library.easu, sourceTexture, sourceWidth, sourceHeight,
-                        outWidth, outHeight, 0.0F, 0.0F);
+                ensureMSR2CurrentColor(outWidth, outHeight);
+                ShaderLibrary.beginPassState();
+                try {
+                    msr2CurrentColor.bindWrite(true);
+                    // The temporal history is unjittered, so the prepass must reconstruct the current
+                    // frame at its unjittered positions: shift the source sampling by the jitter
+                    // offset, exactly like the Lanczos kernel does inside the compute pass.
+                    setUniform2f(library.easu, "Jitter", jitterX, jitterY);
+                    drawFilterSingle(library.easu, sourceTexture, sourceWidth, sourceHeight,
+                            outWidth, outHeight, 0.0F, 0.0F);
+                } finally {
+                    ShaderLibrary.endPassState();
+                }
             } finally {
-                ShaderLibrary.endPassState();
+                GpuProfiler.endCpuMsrDejit();
+                GpuProfiler.end(GpuProfiler.MSR_DEJIT);
             }
             currentColorTexture = msr2CurrentColor.getColorTextureId();
             currentColorWidth = outWidth;
@@ -4407,7 +4529,7 @@ public final class RenderPipeline {
                 frameGenMotionWidth = sourceWidth;
                 frameGenMotionHeight = sourceHeight;
             }
-            runComputeTemporal(sourceWidth, sourceHeight, outWidth, outHeight,
+            runComputeTemporalTimed(sourceWidth, sourceHeight, outWidth, outHeight,
                     currentColorTexture, currentColorWidth, currentColorHeight,
                     depthTexture, useLanczos, motionTexture);
             // The just-written ping-pong side becomes the read side for the sharpen pass.
@@ -4420,6 +4542,14 @@ public final class RenderPipeline {
         // History is already at output resolution, so this is an RCAS pass (or a plain copy
         // when sharpening is off), not an EASU upsample. Keeping EASU here would blur the
         // detail that the output-resolution history just preserved.
+        // Profile-only timings around the temporal RCAS present; the draws are untouched.
+        // The spatial fallback below shares this block but is deliberately untimed so the
+        // MSR_RCAS section always means "temporal sharpen present".
+        boolean msrRcasTimed = temporalWorthIt;
+        if (msrRcasTimed) {
+            GpuProfiler.begin(GpuProfiler.MSR_RCAS);
+            GpuProfiler.beginCpuMsrRcas();
+        }
         ShaderLibrary.beginPassState();
         try {
             GlStateManager._colorMask(true, true, true, true);
@@ -4429,7 +4559,8 @@ public final class RenderPipeline {
                 int outH = outHeight;
                 if (cachedMsrSharpness > 0) {
                     drawFilterSingle(library.rcas, temporalColor, outW, outH, outW, outH,
-                            cachedMsrSharpness / 100.0F, 0.0F);
+                            cachedMsrSharpness / 100.0F,
+                            Boolean.getBoolean("modernopt.bench.rcasLuma") ? 1.0F : 0.0F);
                 } else {
                     drawFilterSingle(library.bilinear, temporalColor, outW, outH, outW, outH,
                             0.0F, 0.0F);
@@ -4442,6 +4573,10 @@ public final class RenderPipeline {
         } finally {
             ShaderLibrary.endPassState();
             main.bindWrite(true);
+            if (msrRcasTimed) {
+                GpuProfiler.endCpuMsrRcas();
+                GpuProfiler.end(GpuProfiler.MSR_RCAS);
+            }
         }
 
         if (temporalWorthIt) {
@@ -4455,6 +4590,27 @@ public final class RenderPipeline {
             previousCameraX = currentCameraX;
             previousCameraY = currentCameraY;
             previousCameraZ = currentCameraZ;
+        }
+    }
+
+    /**
+     * Profile-only timing wrapper around {@link #runComputeTemporal}: the dispatch, the
+     * uniforms and the barrier inside are untouched, this only brackets them with the
+     * MSR_COMPUTE GPU/CPU sections nested inside UPSCALE.
+     */
+    private static void runComputeTemporalTimed(int sourceWidth, int sourceHeight,
+            int outWidth, int outHeight, int currentColorTexture,
+            int currentColorWidth, int currentColorHeight, int depthTexture,
+            boolean useLanczos, int motionTexture) {
+        GpuProfiler.begin(GpuProfiler.MSR_COMPUTE);
+        GpuProfiler.beginCpuMsrCompute();
+        try {
+            runComputeTemporal(sourceWidth, sourceHeight, outWidth, outHeight,
+                    currentColorTexture, currentColorWidth, currentColorHeight,
+                    depthTexture, useLanczos, motionTexture);
+        } finally {
+            GpuProfiler.endCpuMsrCompute();
+            GpuProfiler.end(GpuProfiler.MSR_COMPUTE);
         }
     }
 
@@ -4549,6 +4705,15 @@ public final class RenderPipeline {
             compute.setFloat("HistoryValid", msrHistoryValid ? 1.0F : 0.0F);
             compute.setFloat("DepthValid", depthTexture != 0 ? 1.0F : 0.0F);
             compute.setFloat("MotionValid", motionTexture != 0 ? 1.0F : 0.0F);
+            // Quality-agent uniforms (bench-gated, default 0 = legacy behaviour bit-for-bit).
+            compute.setFloat("ReactiveThreshold",
+                    Float.parseFloat(System.getProperty("modernopt.bench.reactiveThreshold", "0")));
+            compute.setFloat("ReactiveStrength",
+                    Float.parseFloat(System.getProperty("modernopt.bench.reactiveStrength", "0")));
+            compute.setFloat("MotionDilate",
+                    Boolean.getBoolean("modernopt.bench.motionDilate") ? 1.0F : 0.0F);
+            compute.setFloat("ChromaClamp",
+                    Boolean.getBoolean("modernopt.bench.chromaClamp") ? 1.0F : 0.0F);
 
             msr2History.bindWriteForCompute();
             compute.bindImage(0, historyColorWrite, MSR2HistoryTarget.COLOR_FORMAT);

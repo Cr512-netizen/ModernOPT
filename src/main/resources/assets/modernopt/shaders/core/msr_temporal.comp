@@ -45,6 +45,22 @@ layout(binding = 8) uniform sampler2D LanczosTable;
 layout(binding = 9) uniform sampler2D MotionVectors;
 layout(location = 16) uniform float MotionValid;
 
+// Quality-track gates (all default 0 = legacy behaviour; the bench enables them one
+// by one and measures each contribution):
+//   ReactiveThreshold - offset subtracted from the reactive-mask smoothstep edges
+//     (positive = more sensitive, shorter history on smaller changes).
+//   ReactiveStrength - added to the 0.9 reactive rejection factor, clamped to
+//     [0, 1] (positive = stronger rejection).
+//   MotionDilate - >0.5 selects a foreground-favouring (min-of-2x2, FrameGen
+//     pattern) reference depth for the entity-motion coverage test, so silhouette
+//     pixels resolve to the mob surface instead of the background.
+//   ChromaClamp - >0.5 clamps the temporal blend's chroma to the stronger of the
+//     two sources' chroma (FrameGen fallback pattern); luma still interpolates.
+layout(location = 17) uniform float ReactiveThreshold;
+layout(location = 18) uniform float ReactiveStrength;
+layout(location = 19) uniform float MotionDilate;
+layout(location = 20) uniform float ChromaClamp;
+
 // Image load/store outputs.
 layout(rgba16f, binding = 0) writeonly uniform image2D HistoryColorOut;
 layout(r16ui,   binding = 1) writeonly uniform uimage2D HistoryDepthOut;
@@ -117,6 +133,30 @@ vec2 sampleEntityMotion(vec2 uv, float centerDepth, out bool covered) {
         }
     }
     return best;
+}
+
+// Foreground-favouring depth dilation (FrameGen pattern): the minimum of the 2x2
+// footprint around uv. A silhouette pixel whose centre tap lands on the background
+// still resolves to the foreground surface, so the entity vector covers the edge
+// instead of leaking camera reprojection (i.e. background) onto the mob. Sky
+// (~1.0, the maximum) is naturally ignored unless every tap is sky, in which case
+// the caller keeps the centre depth. Garbage (NaN/Inf) taps fall back to the
+// centre depth like the main fetch does.
+float dilatedCurrentDepth(vec2 uv, float centerDepth) {
+    vec2 texel = 1.0 / vec2(textureSize(CurrentDepth, 0));
+    float d1 = texture(CurrentDepth, clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)).r;
+    float d2 = texture(CurrentDepth, clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)).r;
+    float d3 = texture(CurrentDepth, clamp(uv + texel, 0.0, 1.0)).r;
+    if (!(d1 >= 0.0 && d1 <= 1.0)) {
+        d1 = centerDepth;
+    }
+    if (!(d2 >= 0.0 && d2 <= 1.0)) {
+        d2 = centerDepth;
+    }
+    if (!(d3 >= 0.0 && d3 <= 1.0)) {
+        d3 = centerDepth;
+    }
+    return min(min(centerDepth, d1), min(d2, d3));
 }
 
 // Bilateral history reconstruction. The history colour is filtered linearly, but the history
@@ -344,7 +384,16 @@ void main() {
     vec2 entityVelocity = vec2(0.0);
     bool entityMotion = false;
     if (MotionValid > 0.5) {
-        entityVelocity = sampleEntityMotion(uv, currentDepth, entityMotion);
+        // Depth-dilated silhouette reference (off by default): the min-of-2x2
+        // foreground depth lets edge pixels that mostly belong to the mob resolve
+        // to the mob surface. A background pixel over-dilated onto the mob is still
+        // rejected below by the reprojected-history depth test, so the error stays
+        // confined to ~1px instead of smearing across the edge.
+        float motionRefDepth = currentDepth;
+        if (MotionDilate > 0.5) {
+            motionRefDepth = dilatedCurrentDepth(uv, currentDepth);
+        }
+        entityVelocity = sampleEntityMotion(uv, motionRefDepth, entityMotion);
     }
 
     // --- Reproject the current pixel into the previous frame ---
@@ -464,9 +513,17 @@ void main() {
         vec3 rawHistoryYCoCg = rgbToYCoCg(historyColor);
         float lumaDelta = abs(rawHistoryYCoCg.x - currentYCoCg.x);
         float chromaDelta = length(rawHistoryYCoCg.yz - currentYCoCg.yz);
-        float reactive = max(smoothstep(0.045, 0.22, lumaDelta),
-                0.65 * smoothstep(0.08, 0.32, chromaDelta));
-        historyBlend *= 1.0 - 0.9 * reactive;
+        // ReactiveThreshold shifts every smoothstep edge down (positive = shorter
+        // history on smaller changes); ReactiveStrength hardens the rejection.
+        // Both default to zero, which reproduces the legacy edges and the 0.9 factor.
+        float reactiveLumaT0 = max(0.001, 0.045 - ReactiveThreshold);
+        float reactiveLumaT1 = max(reactiveLumaT0 + 0.001, 0.22 - ReactiveThreshold);
+        float reactiveChromaT0 = max(0.001, 0.08 - ReactiveThreshold);
+        float reactiveChromaT1 = max(reactiveChromaT0 + 0.001, 0.32 - ReactiveThreshold);
+        float reactiveReject = clamp(0.9 + ReactiveStrength, 0.0, 1.0);
+        float reactive = max(smoothstep(reactiveLumaT0, reactiveLumaT1, lumaDelta),
+                0.65 * smoothstep(reactiveChromaT0, reactiveChromaT1, chromaDelta));
+        historyBlend *= 1.0 - reactiveReject * reactive;
 
         // Fast motion gets less history even when its vector is correct: this is the FSR 2
         // "velocity-reactive" behaviour and prevents a long cross-fade trail on a sprinting mob
@@ -481,7 +538,19 @@ void main() {
         historyBlend = clamp(historyBlend, 0.0, 0.95);
     }
 
-    vec3 outputColor = yCoCgToRgb(mix(currentYCoCg, historyYCoCg, historyBlend));
+    vec3 blendedYCoCg = mix(currentYCoCg, historyYCoCg, historyBlend);
+    if (ChromaClamp > 0.5) {
+        // FrameGen-style chroma clamp on the temporal blend: mixing unrelated hues
+        // (mob red over sky blue) invents a fringe colour present in neither source.
+        // Luma still interpolates normally; when the sources agree this is a no-op.
+        vec2 blendChroma = blendedYCoCg.yz;
+        float blendChromaLen = length(blendChroma);
+        float chromaMax = max(length(currentYCoCg.yz), length(historyYCoCg.yz));
+        if (blendChromaLen > chromaMax && blendChromaLen > 1.0e-6) {
+            blendedYCoCg.yz = blendChroma * (chromaMax / blendChromaLen);
+        }
+    }
+    vec3 outputColor = yCoCgToRgb(blendedYCoCg);
     if (any(isnan(outputColor)) || any(isinf(outputColor))) {
         outputColor = currentColor;
     }

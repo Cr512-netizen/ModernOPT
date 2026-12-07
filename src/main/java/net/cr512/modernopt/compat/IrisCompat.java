@@ -36,6 +36,15 @@ public final class IrisCompat {
     private static Field renderTargetsField;
     private static Method getDepthTexture;
 
+    /**
+     * File-stem fragment identifying the paired first-party shader pack.
+     * Kept as a plain literal so no other project is named anywhere.
+     */
+    private static final String PAIRED_PACK_FRAGMENT = "mo-shaders";
+
+    private static String cachedPackName;
+    private static long packProbeNanos;
+
     private IrisCompat() {
     }
 
@@ -49,8 +58,7 @@ public final class IrisCompat {
     }
 
     /** True when Iris is installed and a shader pack is currently enabled. */
-    public static boolean isShaderPackInUse() {
-        if (!probed) {
+    public static boolean isShaderPackInUse() {        if (!probed) {
             probed = true;
             try {
                 Class<?> iris = Class.forName("net.irisshaders.iris.Iris");
@@ -79,6 +87,56 @@ public final class IrisCompat {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    /**
+     * File name of the currently selected Iris shader pack (e.g.
+     * {@code "mo-shaders-v0.1.zip"}), or an empty string when Iris is absent,
+     * no pack is selected, or the name cannot be reached reflectively.
+     * Cached briefly; pack switches apply within a couple of seconds.
+     */
+    public static String currentPackName() {
+        long now = System.nanoTime();
+        if (cachedPackName != null && now - packProbeNanos < 2_000_000_000L) {
+            return cachedPackName;
+        }
+        packProbeNanos = now;
+        cachedPackName = "";
+        try {
+            Class<?> iris = Class.forName("net.irisshaders.iris.Iris");
+            Method getConfig = iris.getMethod("getIrisConfig");
+            getConfig.setAccessible(true);
+            Object config = getConfig.invoke(null);
+            if (config == null) {
+                return cachedPackName;
+            }
+            Method getPackName = config.getClass().getMethod("getShaderPackName");
+            getPackName.setAccessible(true);
+            Object name = getPackName.invoke(config);
+            if (name instanceof String text) {
+                cachedPackName = text;
+            } else if (name instanceof java.util.Optional<?> optional
+                    && optional.orElse(null) instanceof String text) {
+                cachedPackName = text;
+            }
+        } catch (Throwable ignored) {
+            // Unknown Iris shape: stay empty, never throw on the render thread.
+        }
+        return cachedPackName;
+    }
+
+    /**
+     * True when the paired first-party shader pack is the active Iris pack.
+     * Used to pick pack-aware defaults (it ships no temporal AA of its own,
+     * so MSR2 must supply the sub-pixel jitter itself).
+     */
+    public static boolean isPairedPackActive() {
+        if (!isShaderPackInUse()) {
+            return false;
+        }
+        String name = currentPackName();
+        return !name.isEmpty()
+                && name.toLowerCase(java.util.Locale.ROOT).contains(PAIRED_PACK_FRAGMENT);
     }
 
     /**
