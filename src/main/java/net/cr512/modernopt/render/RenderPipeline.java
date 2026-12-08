@@ -206,6 +206,8 @@ public final class RenderPipeline {
     private static boolean loggedSmaaFailure;
     private static boolean loggedSmaaDepth;
     private static boolean loggedWholeWindowMsr2;
+    /** One-shot MSR2 input diagnostics (Iris depth / motion ids); reset with the line above. */
+    private static boolean loggedMsrInputs;
 
     /** MDI-1 batcher for single-quad fullscreen presents; null until first use. */
     private static IndirectBatcher indirectBatcher;
@@ -256,7 +258,18 @@ public final class RenderPipeline {
     }
 
     private static boolean nativeHand() {
-        return nativeHandOverride != null ? nativeHandOverride : ModernOptSettings.nativeHand();
+        if (nativeHandOverride != null) {
+            return nativeHandOverride;
+        }
+        if (ModernOptSettings.nativeHand()) {
+            return true;
+        }
+        // Integration contract: the paired pack draws the hand inside its own
+        // world pipeline (view-locked geometry, hand-space depth, no temporal AA
+        // of its own). Upscaling that with the world smears the hand into
+        // transparency, so with the paired pack MSR2 always redraws it natively
+        // after the reconstruction instead.
+        return IrisCompat.isPairedPackActive();
     }
 
     /** Whether the deferred native-resolution hand pass should run this frame. */
@@ -2394,6 +2407,7 @@ public final class RenderPipeline {
             resetMsr2HistoryAndWarmup();
             invalidateHiZ();
             loggedWholeWindowMsr2 = false;
+            loggedMsrInputs = false;
             rememberUpscalerSettings(cachedUpscaler);
         }
         wholeWindowTemporalSplit = cachedMsrEnabled && irisThisFrame && !cachedSsaa;
@@ -2406,6 +2420,7 @@ public final class RenderPipeline {
             resetMsr2HistoryAndWarmup();
             invalidateHiZ();
             loggedWholeWindowMsr2 = false;
+            loggedMsrInputs = false;
         }
         msr2ThisFrame = wholeWindowTemporalSplit;
         // The split UI path selects MSR2, but the temporal compute only runs with a working
@@ -4528,6 +4543,19 @@ public final class RenderPipeline {
                 frameGenMotionTexture = motionTexture;
                 frameGenMotionWidth = sourceWidth;
                 frameGenMotionHeight = sourceHeight;
+            }
+            if (!loggedMsrInputs) {
+                loggedMsrInputs = true;
+                ModernOPT.LOG.info(
+                        "[BENCH][MSR2INPUT] iris={} irisDepth={} depth={} motion={} mvOn={} src={}x{} out={}x{} pack='{}' paired={} nativeHand={}",
+                        irisThisFrame,
+                        irisThisFrame ? IrisCompat.depthTextureId() : -2,
+                        depthTexture, motionTexture,
+                        ModernOptSettings.msr2MotionVectors(), sourceWidth, sourceHeight,
+                        outWidth, outHeight,
+                        irisThisFrame ? IrisCompat.currentPackName() : "-",
+                        irisThisFrame && IrisCompat.isPairedPackActive(),
+                        nativeHand());
             }
             runComputeTemporalTimed(sourceWidth, sourceHeight, outWidth, outHeight,
                     currentColorTexture, currentColorWidth, currentColorHeight,

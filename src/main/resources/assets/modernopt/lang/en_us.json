@@ -36,7 +36,7 @@
   "modernopt.option.scaleWholeWindow.tooltip": "Render the world, hand and HUD at the internal resolution and present the finished frame with the selected upscaler. Turn off to keep the HUD native and use the world-only path.",
   "modernopt.option.hudScale.tooltip": "HUD resolution in world-only mode. 100 keeps the interface native; lower values render it at a reduced resolution. Ignored while Whole-window is on: the HUD then follows the internal world resolution.",
   "modernopt.option.nativeHand": "Native hand",
-  "modernopt.option.nativeHand.tooltip": "Keep the first-person hand at native resolution instead of rendering it inside the scaled world. Off (default) lets shader-pack lighting and post effects affect the hand and upscales it with the world. Whole-window only.",
+  "modernopt.option.nativeHand.tooltip": "Keep the first-person hand at native resolution instead of rendering it inside the scaled world. Off (default) lets shader-pack lighting and post effects affect the hand and upscales it with the world. Whole-window only. Always on automatically with the paired pack (upscaling its view-locked hand would smear it transparent).",
   "modernopt.option.shadowMapResolution": "Shadow map resolution",
   "modernopt.option.shadowUpdateInterval": "Shadow update",
   "modernopt.option.shadowDynamicSkip": "Dynamic shadow skip",
