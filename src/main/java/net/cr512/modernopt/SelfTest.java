@@ -1796,6 +1796,15 @@ public final class SelfTest {
                 m3.player.connection.sendCommand("time set 18000");
             }
         }
+        if (name.contains("!rain")) {
+            // Local level first (frozen ticks may stall the server-side ramp),
+            // then authoritatively so it persists for the whole state.
+            Minecraft m6 = Minecraft.getInstance();
+            if (m6.level != null) { m6.level.setRainLevel(1.0F); }
+            if (m6.player != null && m6.player.connection != null) {
+                m6.player.connection.sendCommand("weather rain");
+            }
+        }
         if (name.contains("!dawn")) {
             Minecraft m4 = Minecraft.getInstance();
             if (m4.level != null) { m4.level.setDayTime(2000L); }
@@ -1888,7 +1897,9 @@ public final class SelfTest {
             noAnimClient.options.cloudStatus().set(net.minecraft.client.CloudStatus.OFF);
             if (noAnimClient.player != null && noAnimClient.player.connection != null) {
                 noAnimClient.player.connection.sendCommand("tick freeze");
-                noAnimClient.player.connection.sendCommand("weather clear");
+                // !rain states need the storm: every other static state wants it gone.
+                noAnimClient.player.connection.sendCommand(
+                        name.contains("!rain") ? "weather rain" : "weather clear");
                 noAnimClient.player.connection.sendCommand("gamerule randomTickSpeed 0");
                 noAnimClient.player.connection.sendCommand("gamerule sendCommandFeedback false");
                 // Static states must be deterministic: natural mob spawns and drops that
