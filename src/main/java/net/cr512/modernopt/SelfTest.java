@@ -109,6 +109,15 @@ public final class SelfTest {
     private static int torchX2;
     private static int torchY2;
     private static int torchZ2;
+    /** `!still` still life for small-object shadows: fence row + torch + drops. Faces +X. */
+    private static boolean benchStill;
+    private static boolean stillPlaced;
+    private static int stillX1;
+    private static int stillY1;
+    private static int stillZ1;
+    private static int stillX2;
+    private static int stillY2;
+    private static int stillZ2;
     private static boolean cleanedWorldPigs;
     private static boolean sampling;
     /** Pre-screenshot chat visibility, restored right after the end shot. */
@@ -416,6 +425,10 @@ public final class SelfTest {
                 if (benchTorch) {
                     clearTorchStand(minecraft);
                     benchTorch = false;
+                }
+                if (benchStill) {
+                    clearStillLife(minecraft);
+                    benchStill = false;
                 }
                 restoreNoAnimOptions(minecraft);
                 writeBenchReport(minecraft);
@@ -1573,6 +1586,84 @@ public final class SelfTest {
     }
 
     /**
+     * Builds the {@code !still} still life for small-object shadows: a 3-post oak
+     * fence row with a torch on the middle post, plus two summoned drops (stick,
+     * apple) that never despawn. Faces {@code +X} (yaw 270, morning backlight),
+     * so low-sun shadows stretch toward the camera. Stashed/restored like the
+     * other proofs; the drops are re-summoned (the {@code !noanim} item sweep
+     * runs before the build, never after).
+     */
+    private static void buildStillLife(Minecraft minecraft) {
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        if (stillPlaced) {
+            minecraft.player.setYRot(270.0F);
+            minecraft.player.setXRot(0.0F);
+            return;
+        }
+        int px = minecraft.player.getBlockX();
+        int py = minecraft.player.getBlockY();
+        int pz = minecraft.player.getBlockZ();
+        stillX1 = px + 6;
+        stillX2 = px + 8;
+        stillY1 = py;
+        stillY2 = py + 2;
+        stillZ1 = pz - 1;
+        stillZ2 = pz + 1;
+        stillPlaced = true;
+        minecraft.player.connection.sendCommand("gamerule sendCommandFeedback false");
+        int sx1 = stillX1 + 64;
+        int sx2 = stillX2 + 64;
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                stillX1, stillY1, stillZ1, stillX2, stillY2, stillZ2, sx1, stillY1, stillZ1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:air",
+                stillX1, stillY1, stillZ1, stillX2, stillY2, stillZ2));
+        int fx = px + 7;
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "setblock %d %d %d minecraft:oak_fence", fx, py, pz - 1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "setblock %d %d %d minecraft:oak_fence", fx, py, pz));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "setblock %d %d %d minecraft:oak_fence", fx, py, pz + 1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "setblock %d %d %d minecraft:torch", fx, py + 1, pz));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "summon minecraft:item %.1f %.1f %.1f {Item:{id:\"minecraft:stick\",Count:1b},Age:-32768}",
+                fx - 1.5, py + 0.6, pz - 0.5));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "summon minecraft:item %.1f %.1f %.1f {Item:{id:\"minecraft:apple\",Count:1b},Age:-32768}",
+                fx - 1.5, py + 0.6, pz + 0.7));
+        minecraft.player.setYRot(270.0F);
+        minecraft.player.setXRot(0.0F);
+        ModernOPT.LOG.info("[BENCH] still life built {} {} {}", fx, py, pz);
+    }
+
+    /** Restores the stashed terrain over the {@code !still} scene and kills its drops. */
+    private static void clearStillLife(Minecraft minecraft) {
+        if (!stillPlaced) {
+            return;
+        }
+        stillPlaced = false;
+        if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
+            return;
+        }
+        int sx1 = stillX1 + 64;
+        int sx2 = stillX2 + 64;
+        minecraft.player.connection.sendCommand(
+                "execute if entity @e[type=minecraft:item] run kill @e[type=minecraft:item]");
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:air",
+                stillX1, stillY1, stillZ1, stillX2, stillY2, stillZ2));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "clone %d %d %d %d %d %d %d %d %d replace",
+                sx1, stillY1, stillZ1, sx2, stillY2, stillZ2, stillX1, stillY1, stillZ1));
+        ModernOPT.LOG.info("[BENCH] still life cleared {}", stillX1);
+    }
+
+    /**
      * Fires the deferred {@code !chunkreload} full chunk rebuild. The hizbox wall appears
      * via server commands at state start while HiZ is still invalid, so sections must be
      * re-visited once the pyramid is valid. Runs on the client thread via
@@ -2057,6 +2148,11 @@ public final class SelfTest {
         if (wasTorch && !benchTorch) {
             clearTorchStand(Minecraft.getInstance());
         }
+        boolean wasStill = benchStill;
+        benchStill = name.contains("!still");
+        if (wasStill && !benchStill) {
+            clearStillLife(Minecraft.getInstance());
+        }
         // Every static AA state starts from the same pose, even if the mouse moved during the
         // previous state. Pan/walk/up states keep their explicit camera handling.
         Minecraft cameraClient = Minecraft.getInstance();
@@ -2079,6 +2175,9 @@ public final class SelfTest {
         }
         if (benchTorch) {
             buildTorchStand(Minecraft.getInstance());
+        }
+        if (benchStill) {
+            buildStillLife(Minecraft.getInstance());
         }
         if (name.contains("!drain") && Minecraft.getInstance().player != null
                 && Minecraft.getInstance().player.connection != null) {
