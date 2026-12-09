@@ -1524,7 +1524,9 @@ public final class SelfTest {
 
     /**
      * Builds the {@code !torch} blocklight proof: a 3x3 stone slab 6 blocks ahead
-     * with two torches, so the night term has a real warm source in frame.
+     * with two torches, roofed by dirt pillars + a 3x3 roof so the night term has
+     * both a real warm source and a real dark interior (moonlight must not leak
+     * under the roof: sky light is ~0 there).
      */
     private static void buildTorchStand(Minecraft minecraft) {
         if (minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
@@ -1541,7 +1543,7 @@ public final class SelfTest {
         torchX1 = px - 8;
         torchX2 = px - 6;
         torchY1 = py;
-        torchY2 = py + 2;
+        torchY2 = py + 4;
         torchZ1 = pz - 1;
         torchZ2 = pz + 1;
         torchPlaced = true;
@@ -1555,11 +1557,29 @@ public final class SelfTest {
                 "fill %d %d %d %d %d %d minecraft:stone",
                 torchX1, torchY1, torchZ1, torchX2, torchY1, torchZ2));
         // No air pre-fill: filling air with air errors out. The slab top is fresh
-        // stone, so both torches land on free spots.
+        // stone, so both torches land on free spots (edge-middles, never the
+        // corner pillar cells below).
         minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
-                "setblock %d %d %d minecraft:torch", torchX1, torchY1 + 1, torchZ1));
+                "setblock %d %d %d minecraft:torch", torchX1 + 1, torchY1 + 1, torchZ1 + 1));
         minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
-                "setblock %d %d %d minecraft:torch", torchX2, torchY1 + 1, torchZ2));
+                "setblock %d %d %d minecraft:torch", torchX1, torchY1 + 1, torchZ1 + 1));
+        // Dirt roof on four corner pillars: the interior keeps torch light but
+        // loses the sky, proving moonlight/ambient respect sky occlusion.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:dirt",
+                torchX1, torchY1 + 1, torchZ1, torchX1, torchY1 + 3, torchZ1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:dirt",
+                torchX1, torchY1 + 1, torchZ2, torchX1, torchY1 + 3, torchZ2));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:dirt",
+                torchX2, torchY1 + 1, torchZ1, torchX2, torchY1 + 3, torchZ1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:dirt",
+                torchX2, torchY1 + 1, torchZ2, torchX2, torchY1 + 3, torchZ2));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:dirt",
+                torchX1, torchY1 + 4, torchZ1, torchX2, torchY1 + 4, torchZ2));
         minecraft.player.setYRot(90.0F);
         minecraft.player.setXRot(0.0F);
         ModernOPT.LOG.info("[BENCH] torch stand built {} {} {}", torchX1, torchY1, torchZ1);
