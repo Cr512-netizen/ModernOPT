@@ -86,7 +86,7 @@ State suffixes used by the harness:
 | `!torch` | Builds a stone slab with two torches for night blocklight proofs. |
 | `!drain` | One-shot janitor: replaces all water in a 41x9x41 box around the player with air (selective replace, terrain untouched). |
 | `!rain` | Rainy storm (server + local level) for wet-surface proofs; `!noanim` keeps it instead of clearing. |
-| `!still` | Still life for small-object shadows: fence row + torch + two drops, facing +X (pair with `!morn` for long backlit shadows). |
+| `!still` | Still life for small-object shadows: fence row + torch + two drops + snow/sand biome pads, facing +X (pair with `!morn` for long backlit shadows). |
 | `!morn` | Sets the server time to 3000 (morning golden hour, low eastern sun). |
 | `!night` | Sets the server time to 18000 (midnight, for moon/stars/blocklight checks). |
 | `!reload` | Closes and rebuilds the mod's shader programs at state start. |

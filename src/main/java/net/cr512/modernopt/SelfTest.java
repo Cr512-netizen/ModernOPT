@@ -1625,12 +1625,12 @@ public final class SelfTest {
         int px = minecraft.player.getBlockX();
         int py = minecraft.player.getBlockY();
         int pz = minecraft.player.getBlockZ();
-        stillX1 = px + 6;
-        stillX2 = px + 8;
+        stillX1 = px + 5;
+        stillX2 = px + 9;
         stillY1 = py;
         stillY2 = py + 2;
-        stillZ1 = pz - 1;
-        stillZ2 = pz + 1;
+        stillZ1 = pz - 2;
+        stillZ2 = pz + 2;
         stillPlaced = true;
         minecraft.player.connection.sendCommand("gamerule sendCommandFeedback false");
         int sx1 = stillX1 + 64;
@@ -1650,6 +1650,15 @@ public final class SelfTest {
                 "setblock %d %d %d minecraft:oak_fence", fx, py, pz + 1));
         minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
                 "setblock %d %d %d minecraft:torch", fx, py + 1, pz));
+        // Biome pads (single caps straight onto the soil, so the fence keeps
+        // towering over them; albedo-driven bounce in the pack reads them).
+        // Snow west, sand east.
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:snow_block",
+                px + 5, py, pz - 2, px + 6, py, pz - 1));
+        minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
+                "fill %d %d %d %d %d %d minecraft:sand",
+                px + 8, py, pz + 1, px + 9, py, pz + 2));
         minecraft.player.connection.sendCommand(String.format(java.util.Locale.ROOT,
                 "summon minecraft:item %.1f %.1f %.1f {Item:{id:\"minecraft:stick\",Count:1b},Age:-32768}",
                 fx - 1.5, py + 0.6, pz - 0.5));
