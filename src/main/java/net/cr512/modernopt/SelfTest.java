@@ -2103,14 +2103,6 @@ public final class SelfTest {
         // Temporal HiZ assist kill-switch (default ON). Reset per state like other
         // audit flags; !nohizassist forces the exact pre-assist shader path.
         RenderPipeline.hizAssistMsr = !name.contains("!nohizassist");
-        // Multi-draw-indirect batching (ModernOPT-owned passes only, default OFF).
-        // Check !nomultidi first because it contains the !multidi substring.
-        // No other behavior change.
-        if (name.contains("!nomultidi")) {
-            ModernOptConfig.MULTI_DI.set(false);
-        } else if (name.contains("!multidi")) {
-            ModernOptConfig.MULTI_DI.set(true);
-        }
         // Frame generation audit: !fg2, !fg3 or !fg4. Every other state keeps it
         // off so a normal benchmark run is byte-for-byte comparable with 0.8.5.
         boolean frameGen = name.contains("!fg");

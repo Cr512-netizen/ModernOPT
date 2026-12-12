@@ -31,6 +31,7 @@ the world pass. It can be turned off to keep the HUD native and restore MSR2's t
 | Shadow map resolution | 512, 1024, 2048, 4096 | Absolute size of the shader pack's shadow map, independent of the render scale. |
 | Dynamic shadow skip | On / Off (default off) | Derive the shadow update interval from the measured FPS. The manual interval is ignored while on. |
 | Shadow updates target | 30-144 per second (default 60) | Desired shadow-map rebuilds per second; the actual rate cannot exceed the frame rate. |
+| HiZ terrain culling | Config only (default off) | Skip fully occluded 16x16x16 terrain sections using the previous frame's depth. Opaque/cutout only; never translucent, water or the shadow pass. Experimental, no FPS result published yet. |
 | Frame generation | On / Off (default off) | Insert in-between frames interpolated from the previous and current real colour, depth and MSR2 vectors. The HUD and hand stay at the real-frame rate. |
 | Frames per real frame | 2x / 3x / 4x (default 2x) | Displayed frames per real world render. The effective rate is capped by the monitor refresh and the measured real render cost. |
 | Minimum real FPS | 35-120 (default 40) | Force generation off below 35 real FPS. The value can be raised, never lowered. |
@@ -222,6 +223,47 @@ loads, shader reloads and option changes instead of being destroyed and realloca
 options screen only rebuilds shader programs when they are missing, broken, or when frame
 generation was just enabled and its passes have not been compiled. Menus, the pause/save screen and
 inactive windows never generate frames.
+
+### HiZ terrain culling
+
+`hiz.terrain` (default **off**) culls fully occluded **16x16x16 terrain sections** against the
+*previous* frame's depth. It is an optimisation experiment, not a shipped default: no FPS result is
+published yet (see [TESTING.md](TESTING.md#hiz-culling-measurement)).
+
+What is tested: `solid`, `cutout` and `cutout_mipped` sections only. Translucent, water, tripwire,
+entities, block entities, particles and the **shadow pass** are never culled - the shadow pass uses
+its own sun matrices, and a section verdict from the camera pyramid would blank geometry there. A
+section is skipped only when every gate holds:
+
+* the setting is on, GL 4.3 compute is available and the HiZ copy/downsample shaders compiled;
+* the depth source is single-sampled (MSAA depth is never read; 2x SSAA depth is);
+* a pre-render pose capture and the previous frame's CPU depth copy exist, with finite
+  view-projection matrices;
+* the section's projected AABB - dilated by camera motion - is fully behind the previous frame's
+  max-depth with the conservative depth/UV margin.
+
+Sections whose nearest corner is within 8 blocks always draw, and sky/far pixels never cull. The
+pyramid is built **after** the world pass from that frame's depth and is used by the **next** frame,
+so there is a deliberate 1-frame lag: the first frame after any invalidate (resize, scale change,
+whole-window switch, pack reload, new level, `F3+T`) culls nothing. With Sodium the pyramid is still
+built; the Sodium hook shares it instead of bypassing.
+
+The counters do not change a verdict. In a `-Pbench*` run `[BENCH][HIZ]` prints `tested`, `culled`,
+`buildMs`, `valid`, `cpu=WxH`, the current `bypass` reason and the per-gate rejections (`rejShadow`,
+`rejName`, `rejDisabled`, `rejInvalid`, `rejNoCpu`, `rejNoPrev`, `rejNoPyramid`, `rejNonFinite`) plus
+`drawnNear`, `drawnSkyfar`, `drawnVisible`. The line is emitted on the first build and then every
+240th build.
+
+Audit switches: `!hiz` / `!nohiz` force the setting on/off for a state, `!hizbox` builds a
+reproducible 33x96x33 dirt occluder, `!chunkreload` rebuilds the section lists after the wall
+appears, and `!nohizassist` is a retained no-op - the temporal HiZ assist was reverted, so it changes
+nothing and only keeps old state lists parsing.
+
+**No performance claim yet.** The feature stays off by default because there is no controlled
+`!hiz` vs `!nohiz` throughput result. The archived single-state HiZ JSONs under `run/` come from an
+older 0.9.16 build whose profile log still reports a Sodium bypass, carry no `[BENCH][HIZ]`
+counters, and cannot be compared with the current pyramid; no FPS delta is quoted. The current
+`run/bench-results.json` contains one `OFF-100` state and no HiZ fields at all.
 
 ## How it works
 
@@ -430,6 +472,38 @@ place under an active shader pack, no OpenGL errors on resize or pack reload, an
 convergence without a moving residual. Motion runs (`!pan2`, `!walk`) are inspected for trails on
 mobs, flowers and contraptions.
 
+### Proof scenes
+
+The proof states are single-purpose scenes, not benchmark permutations. Each builds or pins one
+thing so a screenshot answers one question; they restore the terrain they touched when the state
+ends (a +64X clone stash for built geometry), and the harness teleports back to spawn for each run.
+They are deterministic by construction: fixed time and weather, `tick freeze`, silent commands, no
+natural spawns, and the screenshot is taken at the end of the sample, never in the middle of it.
+For absolute numbers each proof state is run as the first (or only) state of its own process; a
+multi-state run is for screenshots and same-run A/B, not for absolute FPS.
+
+| State | What it proves |
+| --- | --- |
+| `!dawn` | Time 2000: low eastern sun, in-frame god rays and long shadows from the east. |
+| `!dusk` | Time 11000: low western sun, the opposite light direction; catches effects that only work on one side. |
+| `!pond` | 7x7 water sheet ahead: SSR/fresnel/reflection and the translucent water pass. |
+| `!dive` | Eyes inside the pond: underwater fog/refraction and the post chain below the surface. |
+| `!glass` | Red stained-glass wall: coloured shadows through `shadowcolor0`, i.e. the shadow colour path. |
+| `!torch` | Roofed stone stand with two torches at night: blocklight without sky-light leakage. |
+| `!drain` | Replaces water in a 41x9x41 box, terrain untouched: a dry control that isolates the water pass. |
+| `!rain` | Server and client storm: wet surfaces, rain splash and weather-dependent shading. `!noanim` keeps the storm instead of clearing it. |
+| `!still` | Fence row, torch, two drops and snow/sand biome pads, facing +X: small-object shadows and albedo bounce. |
+| `!morn` | Time 3000: golden-hour low eastern sun; pair with `!still` for long backlit shadows. |
+| `!night` | Time 18000: moonlight, stars and blocklight checks. |
+| `!hizbox` | 33x96x33 dirt occluder 4 blocks ahead: a reproducible fully occluded scene for HiZ. With `!hiz` the hidden sections should be culled; with `!nohiz` they must all draw. |
+
+Pair `!hizbox` with `!chunkreload` so the section lists are rebuilt after the wall appears (the wall
+is placed while HiZ is still invalid), and with `!noanim` so foliage and cloud motion cannot be
+mistaken for a culling artefact. For image tests `!noanim` freezes the tick, clears the weather,
+disables vanilla clouds, stops particle ticking, pins the pack's frame-time counter and hides the FPS
+overlay, which is what makes two states screenshot-comparable. Scenes that need motion (`!panN`,
+`!walkN`) are kept separate on purpose: their metrics are not a valid static comparison.
+
 ## Configuration
 
 `config/modernopt-client.toml` (created on first launch), or the in-game screen:
@@ -473,6 +547,61 @@ Two implementation details: by default the shader pack's in-world hand is kept i
 world target, so pack lighting and post effects apply to it; **Native hand** redraws it at native
 resolution after the upscale instead. The viewport repair also covers the small main target (a
 window-sized viewport leaking onto it produced floating geometry fragments).
+
+### World-only path and its cost
+
+Whole-window is the default because it scales **one** frame: world, hand, HUD, chat and menus render
+into the internal target and the upscaler presents the finished frame once. World-only scales only
+the world: reconstruction writes the native main target, then the first-person hand, HUD, chat and
+menus are rasterised at **native** resolution on top. Below 100 % that is extra work the
+whole-window path does not do:
+
+* a native-resolution output write for the upscaled world;
+* native-resolution hand and HUD passes, plus a native UI composite;
+* frame generation with MSR2 + Iris also keeps the world-only path, because the HUD lives in a
+  separate temporal UI layer; that is the documented more-expensive generated-frame case.
+
+So world-only is not automatically "cheaper because it scales less". At 100 % it is the normal path
+(there is nothing to upscale) and it is the right choice when pixel-sharp text and a native hand
+matter more than throughput. Below 100 % whole-window is usually faster **and** the only path that
+scales the UI; its price is a softer HUD at low internal resolutions and a UI that is excluded from
+MSR2 history. Frame generation follows the active path: the scaled whole-window targets keep the
+cheap presentation, while the world-only target stays native and is documented as more expensive
+below 100 %.
+
+MSR2 temporal history and whole-window interact: without a pack, whole-window uses the simpler
+whole-frame spatial path; with a pack, the world keeps the full MSR2 temporal path and the UI is
+composited after it. Turning whole-window off restores MSR2's temporal history for the world but
+puts the HUD and hand back at native resolution.
+
+### Paired pack
+
+A first-party shader pack can declare that it is built for ModernOPT with one key in its
+`shaders.properties`:
+
+```properties
+modernopt.paired=true
+```
+
+The marker is read from the pack content (folder packs: `shaders/shaders.properties`; zip packs:
+the entry anywhere inside the archive), so renaming the zip or its folder does not change the
+result. The old `mo-shaders` file-name detection has been removed; a pack is never classified by
+its name. Detection is best-effort and fail-closed: if the active pack path or its properties cannot
+be read, the pack is treated as unpaired.
+
+With the marker present:
+
+* the **first-person hand is forced to native**. The paired pack draws the hand inside its own world
+  pipeline (view-locked geometry, hand-space depth); upscaling that smears it transparent, so
+  ModernOPT redraws the hand after reconstruction. The manual Native hand toggle cannot turn this
+  off.
+* **MSR2 supplies its own R2 jitter**, even when `msr2.packTaa` is left on, because the paired pack
+  ships no TAA of its own. Without this, MSR2 assumes the pack already jittered and the image stays
+  soft.
+* the **Sync for paired pack** button on the Upscaling tab appears only while the paired pack is
+  active and writes `msr2.packTaa=false`, the explicit form of the same choice.
+
+The marker does not enable a special code path inside ModernOPT; it only selects these defaults.
 
 ### Shadow map resolution
 
@@ -553,6 +682,79 @@ long-range effects matter more than the particle pass cost.
 
 The wrap is applied to both `ParticleEngine.render` overloads and works alongside Sodium and Iris.
 It is disabled when the mod's master switch is off, so vanilla behaviour is restored immediately.
+
+## RenderPipeline structure (analysis)
+
+`RenderPipeline` is the static render orchestrator: the client has exactly one renderer, so nearly
+all of its state is static. A snapshot while this document was written:
+
+| Metric | Count |
+| --- | ---: |
+| Lines | 4,778 |
+| `static` occurrences | 364 |
+| Static fields | 198 (23 `static final`, 175 mutable) |
+| Static methods | 164 |
+
+The file is in flux: dead multi-draw-indirect code and the reverted HiZ temporal assist were removed
+in parallel with this snapshot, so earlier snapshots were 4,937 lines with 200 static fields / 169
+static methods. Treat the exact counts as approximate; the zone map below is the stable part.
+
+The file reads as zones, in source order:
+
+| Zone | State it owns | Why it is coupled |
+| --- | --- | --- |
+| World targets | `scaled`, `fastTarget`, `frameWorldTarget`, `nativeMainTarget`, `worldTargetSwapped`, FSR/FXAA/SMAA intermediates | Every path swaps `Minecraft#getMainRenderTarget()` or redirects it; resize and restore must be exact or geometry is clipped. |
+| Camera / projection | current and previous view-projection, jitter, pose-captured flag | MSR2 reprojection, HiZ depth copies and the deferred hand all read the same pose. |
+| Settings cache | `lastUpscaler*`, `lastWholeWindowPath`, `lastFrameGenPath`, `cacheSettings()` | Cached values choose the path; a stale cache silently keeps the old target. |
+| Shadow hold | interval, drawn/held counters, force reasons, clear window, framebuffer id | Driven by mixins into Iris' shadow pass; must stay in sync with the pack's clears and custom images. |
+| MSR2 | history colour/depth, current colour, warmup, Lanczos tables, motion texture | The compute path has its own resource lifecycle and must be released on every failure. |
+| HiZ | pyramid, CPU mip copy, previous pose, validity, counters, gate reasons | Asynchronous by one frame; anything that changes size or pose must invalidate it. |
+| Whole-window | small main target, UI target, native output, saved window size, restore path | Resizes the real main target and makes `Window#getWidth/Height` report the small frame; the restore ordering is the fragile part. |
+| Frame generation | eligibility, motion handles, deferred-hand flag, capture hooks | Shares MSR2 vectors/depth and the presentation path; must not run in menus or below the FPS floor. |
+| SMAA | colour/edge/blend targets and the three-pass chain | Must run after reconstruction and before present, at output resolution. |
+| Shader lifecycle | `ShaderLibrary`, MSR compute, failure flags, reload/shutdown | `F3+T` and pack reload rebuild programs while targets may still be alive. |
+| Viewport / GL state repair | clamp/repair viewport, framebuffer-bind hook, screenshot save/restore | Shader packs set their own viewport and rebind framebuffers; vanilla does not restore it. |
+
+### Iris fragility
+
+The Iris integration is reflective and optional, which is the main source of risk:
+
+* **Reflection** - class and method names (`isShaderPackInUse` vs `isPackInUseQuick`,
+  `RenderTargets`, `getDepthTexture`) change between Iris builds. Every accessor returns `-1` or
+  `false` instead of throwing, so a rename silently disables depth or the paired-pack contract.
+* **Depth convention** - Iris owns a reversed-depth texture while the world-only target uses
+  standard depth; HiZ records the copy convention and MSR2 must sample the right one. A wrong
+  convention culls visible terrain or reprojects against sky.
+* **Hooks** - `GameRenderer#renderLevel` HEAD, `Window#updateDisplay` HEAD, `LevelRenderer` section
+  layers, framebuffer bind and screenshot texture state. These are mixin targets, not APIs; a
+  Minecraft or Iris update can move them.
+* **Whole-window resize** - the real main target is resized to the internal resolution and
+  `Window#getWidth/Height` is overridden for the frame. Any consumer that caches the window size
+  (Sodium, Iris, GUI layout) can observe the small frame, and the restore path must run even when a
+  render pass throws.
+* **Pack-owned buffers** - the pack may own multisampled targets, custom images and its shadow
+  framebuffer; ModernOPT must not assume it can resolve or clear them.
+
+### Extraction plan (no code)
+
+Do not start with a general refactor. Extract state holders behind the existing static API, one at
+a time, keeping behaviour identical and verifying with the existing states:
+
+1. **TemporalState** - current/previous matrices, jitter phase, pose-captured and warmup flags, MSR2
+   history handles. Highest value: read by MSR2, HiZ and frame generation, and the easiest to get
+   wrong after a resize.
+2. **WholeWindowState** - small main target, UI target, native output, saved width/height and the
+   restore flag. Second because resize/restore is the most fragile ordering in the file.
+3. **HiZState** - pyramid, CPU copy, previous pose, validity, counters and gate reasons. Already
+   isolated; a holder makes invalidate-on-resize explicit.
+4. **ShadowHoldState** - interval, drawn/held counters, force reasons, clear window and framebuffer
+   id.
+5. **FrameGenState** - eligibility, motion handles, capture and deferred-hand flags.
+
+`TargetRegistry` (scaled/fast/FSR/FXAA/SMAA targets) and `ShaderCache` are natural follow-ups, but
+they touch allocation and reload ordering, so they should come after the five above. Each step can
+be checked with `!reload`, `!chunkreload`, `!pairs` and a resize state without changing
+a pixel.
 
 ## Building
 

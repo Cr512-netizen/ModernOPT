@@ -43,9 +43,6 @@ public final class ModernOptSettings {
     // HiZ terrain culling (terrain sections only, default OFF)
     private static volatile boolean hizTerrain = false;
 
-    // Multi-draw-indirect batching (ModernOPT-owned passes only, default OFF)
-    private static volatile boolean multiDi = false;
-
     // MSR2 settings
     private static volatile boolean msr2Enabled = false;
     private static volatile boolean msr2Lanczos = true;
@@ -125,7 +122,6 @@ public final class ModernOptSettings {
         frameGenReportFps = ModernOptConfig.FRAMEGEN_REPORT_FPS.get();
         particleRenderDistance = ModernOptConfig.PARTICLE_RENDER_DISTANCE.get();
         hizTerrain = ModernOptConfig.HIZ_TERRAIN.get();
-        multiDi = ModernOptConfig.MULTI_DI.get();
 
         // MSR2 is selected by the upscaler dropdown; the old boolean is kept only so existing
         // config files do not fail validation. It no longer overrides another upscaler.
@@ -260,11 +256,6 @@ public final class ModernOptSettings {
     /** HiZ terrain section culling (terrain sections only, default OFF). */
     public static boolean hizTerrain() {
         return hizTerrain;
-    }
-
-    /** Multi-draw-indirect batching for ModernOPT-owned passes (default OFF). */
-    public static boolean multiDiEnabled() {
-        return multiDi;
     }
 
     // MSR2 getters

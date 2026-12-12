@@ -17,7 +17,6 @@ import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL40;
 import org.lwjgl.system.MemoryUtil;
 
 import java.io.IOException;
@@ -97,9 +96,6 @@ public final class MotionVectorRenderer {
     private boolean logged;
     private boolean loggedMotion;
     private boolean disabled;
-    /** Single-command indirect buffer for the MDI-1 path; 0 selects the direct draw. */
-    private int motionIndirect;
-    private boolean loggedIndirectFallback;
 
     public MotionVectorRenderer() throws IOException {
         RenderSystem.assertOnRenderThreadOrInit();
@@ -322,10 +318,8 @@ public final class MotionVectorRenderer {
                     GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, vbo);
                     GL15C.glBufferData(GL15C.GL_ARRAY_BUFFER, vertices, GL15C.GL_STREAM_DRAW);
                     int vertexCount = recordCount * VERTICES_PER_QUAD;
-                    if (!drawMotionIndirect(vertexCount)) {
-                        GL30C.glBindVertexArray(vao);
-                        GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, vertexCount);
-                    }
+                    GL30C.glBindVertexArray(vao);
+                    GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, vertexCount);
                 }
 
                 if (!logged) {
@@ -392,50 +386,6 @@ public final class MotionVectorRenderer {
         vertices.put(x).put(y).put(vx).put(vy).put(d0).put(d1);
     }
 
-    /**
-     * Submits the entity quads with {@code glDrawArraysIndirect} when the MDI-1 path is
-     * available. The vertex upload, program, uniforms and VAO are identical to the direct
-     * draw, so the rasterised pixels (including the depth-test discard) are unchanged.
-     *
-     * @return {@code true} when the indirect draw was submitted; {@code false} when the
-     *         caller must use the direct {@code glDrawArrays} path
-     */
-    private boolean drawMotionIndirect(int vertexCount) {
-        if (!IndirectBatcher.isAvailable()) {
-            return false;
-        }
-        try {
-            if (motionIndirect == 0) {
-                motionIndirect = GL15C.glGenBuffers();
-            }
-            int previousIndirect = GL11C.glGetInteger(GL40.GL_DRAW_INDIRECT_BUFFER_BINDING);
-            try {
-                GL15C.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, motionIndirect);
-                java.nio.IntBuffer command = MemoryUtil.memAllocInt(4);
-                try {
-                    command.put(vertexCount).put(1).put(0).put(0);
-                    command.flip();
-                    GL15C.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, command,
-                            GL15C.GL_STREAM_DRAW);
-                } finally {
-                    MemoryUtil.memFree(command);
-                }
-                GL30C.glBindVertexArray(vao);
-                GL40.glDrawArraysIndirect(GL11C.GL_TRIANGLES, 0L);
-            } finally {
-                GL15C.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, previousIndirect);
-            }
-            return true;
-        } catch (Throwable throwable) {
-            if (!loggedIndirectFallback) {
-                loggedIndirectFallback = true;
-                ModernOPT.LOG.debug("[ModernOPT] motion-vector indirect draw failed, "
-                        + "using direct draws", throwable);
-            }
-            return false;
-        }
-    }
-
     private boolean project(double x, double y, double z, Matrix4f view, Matrix4f projection) {
         scratch.set((float) x, (float) y, (float) z, 1.0F);
         scratch.mul(view);
@@ -449,14 +399,6 @@ public final class MotionVectorRenderer {
             target = null;
         }
         MemoryUtil.memFree(vertices);
-        if (motionIndirect != 0) {
-            try {
-                GL15C.glDeleteBuffers(motionIndirect);
-            } catch (Throwable ignored) {
-                // The context may already be gone during shutdown.
-            }
-            motionIndirect = 0;
-        }
         GL15C.glDeleteBuffers(vbo);
         GL30C.glDeleteVertexArrays(vao);
         GL20C.glDeleteProgram(program);

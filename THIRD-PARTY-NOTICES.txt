@@ -28,6 +28,13 @@ ModernOPT includes a GLSL port of the AMD FidelityFX Super Resolution 1 spatial 
 The FXAA pass follows the luma-based edge detection and resolve described by Timothy Lottes
 in the public FXAA 3.x publication.
 
+The SMAA pass follows the morphological edge-detection and blending design described by Jorge
+Jimenez, Jose I. Echevarria, Tiago Sousa and Diego Gutierrez in "SMAA: Enhanced Subpixel
+Morphological Antialiasing" (Computer Graphics Forum, 2012). This is a compact procedural SMAA 1x
+implementation written for ModernOPT: the edge search is bounded in-shader and it uses no
+area/search LUT textures. It is extended with scene-depth edge detection. No SMAA reference source
+or LUT data is included.
+
 The optional MSR2 temporal mode (temporal jitter, EASU, reprojection, neighbourhood clamping and
 RCAS) is an original implementation written for ModernOPT. It is inspired by the design of AMD's
 FidelityFX Super Resolution 2 but contains no code copied from the FSR 2 reference

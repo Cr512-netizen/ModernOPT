@@ -48,9 +48,6 @@ public final class ModernOptConfig {
     // HiZ terrain occlusion culling (v1: vanilla path only, default OFF)
     public static final ModConfigSpec.BooleanValue HIZ_TERRAIN;
 
-    // Multi-draw-indirect batching (ModernOPT-owned passes only, default OFF)
-    public static final ModConfigSpec.BooleanValue MULTI_DI;
-
     // MSR2 config
     public static final ModConfigSpec.BooleanValue MSR2_ENABLED;
     public static final ModConfigSpec.BooleanValue MSR2_LANCZOS;
@@ -153,13 +150,6 @@ public final class ModernOptConfig {
                         "Conservative: opaque/cutout layers only, never translucent/water, never the shadow pass.",
                         "Off by default.")
                 .define("terrain", false);
-        b.pop();
-
-        b.comment("Multi-draw-indirect batching for ModernOPT-owned passes.").push("multidi");
-        MULTI_DI = b.comment(
-                        "Batch ModernOPT-owned passes with multi-draw-indirect.",
-                        "Default off until proven; world-only and whole-window.")
-                .define("multiDi", false);
         b.pop();
 
         b.comment("Anti-aliasing.").push("antialiasing");

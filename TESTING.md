@@ -92,11 +92,10 @@ State suffixes used by the harness:
 | `!reload` | Closes and rebuilds the mod's shader programs at state start. |
 | `!pairs` | Saves four consecutive frames (p40..p43) for flicker inspection and logs the shadow depth-texture hash plus the shadow-fed custom images kept on held frames, so a cleared map or a dropped custom image is visible even when animated foliage or clouds dominate the screenshots. |
 | `!mob` | Summons a pig in front of the player for temporal ghosting and flying-entity checks. |
-| `!hiz` / `!nohiz` | Enables/disables HiZ section culling for ModernOPT-owned passes (world-only and whole-window); off by default and unless the suffix is present. |
-| `!nohizassist` | Audit switch: disables the temporal HiZ assist (forces the exact pre-assist MSR2 path) while leaving the culling pyramid, builds and logging untouched. Composes with `!hiz`; on unless the suffix is present. |
+| `!hiz` / `!nohiz` | Enables/disables HiZ section culling for 16x16x16 opaque/cutout terrain sections (previous-frame depth, 1-frame lag; never translucent, water or the shadow pass) in both presentation paths; off by default and unless the suffix is present. |
+| `!nohizassist` | Retained no-op: the temporal HiZ assist was reverted, so the flag changes nothing. The culling pyramid and its logging are unaffected. Composes with `!hiz`. |
 | `!hizbox` | Builds a 33x96x33 dirt occluder 4 blocks ahead of the player (facing yaw 90) at state start and restores the original terrain (via a +64X clone stash) when leaving the state, so HiZ section culling has a reproducible proof scene. Composes with `!noanim` and `!hiz`; off unless the suffix is present. |
 | `!chunkreload` | Forces a full chunk rebuild 5 frames after state start (level `allChanged` + Sodium reload), so list-build features (e.g. HiZ culling) re-evaluate settled geometry with valid history. |
-| `!multidi` / `!nomultidi` | Enables/disables multi-draw-indirect batching for ModernOPT-owned passes (world-only and whole-window); off by default and unless the suffix is present. |
 | `!nomv` | Disables MSR2's per-entity motion vectors for an A/B against camera-only reprojection. |
 | `!swapmv` | Toggles MSR2 motion vectors at pair frame 40 for a same-run A/B. |
 | `!msaaN` | Audit switch: requests MSAA 2/4/8/16. Ignored while a shader pack is active. |
@@ -135,6 +134,75 @@ starts, not at state entry, so shader compilation and warmup do not leak into th
 
 The screenshot frame is excluded from the frame-time statistics: writing a 1080p PNG stalls that
 frame for hundreds of milliseconds and would otherwise dominate the 1% low.
+
+## HiZ culling measurement
+
+HiZ section culling is off by default (`hiz.terrain=false`) and the benchmark only enables it with
+`!hiz`. The measurement is an A/B on one fixed scene, not a quality sweep:
+
+```bash
+./gradlew runBench \
+  -PbenchStates=BILINEAR-50!noanim!hiz!hizbox!chunkreload!shadow2 \
+  -PbenchWarmup=100 -PbenchSample=160
+```
+
+and the same command with `!nohiz` instead of `!hiz`. Run each state as the first state of its own
+process (or repeat it) when absolute FPS matters, keep the pose identical (a fixed `!yawN`, no
+`!pan*`/`!walk*`), and keep `!hizbox` + `!chunkreload` in both arms so the occluder exists and the
+section lists are rebuilt after it appears.
+
+What to read:
+
+* `[BENCH][HIZ] tested=N culled=N buildMs=N valid=0/1 cpu=WxH bypass=...` - `tested` must be > 0 in
+  the `!hiz` arm (the hook fires). `culled` > 0 with `!hizbox` proves the occluder actually removed
+  sections. `bypass` names the first gate that stopped the frame.
+* The `rej*` counters (`rejShadow`, `rejName`, `rejDisabled`, `rejInvalid`, `rejNoCpu`, `rejNoPrev`,
+  `rejNoPyramid`, `rejNonFinite`) show which gate ate the calls; `drawnNear`, `drawnSkyfar` and
+  `drawnVisible` split the sections that were not culled.
+* `buildMs` is the amortized pyramid build cost per build (the first build and every 240th are
+  logged). Compare it with the frame time, not with zero.
+* Screenshots `bench-...-end.png`: the `!hiz` and `!nohiz` images should be identical outside the
+  occluded sections. A missing piece of visible terrain is a failure regardless of FPS.
+
+There is **no pass/fail threshold** yet, and no controlled HiZ A/B is published. The archived
+`run/bench-MSR2-75_noanim_hiz_shadow2.json` and `run/bench-MSR2-75_noanim_shadow2.json` are
+single-state files from mod 0.9.16 (the profile log from the same build reports a Sodium bypass),
+have no `[BENCH][HIZ]` counters, and cannot be compared with the current pyramid, so no FPS delta is
+quoted. `run/bench-results.json` currently holds one `OFF-100!noanim!shadow1` state and no HiZ
+fields at all. The feature stays default-off until a same-scene `!hiz`/`!nohiz` run with
+`tested>0`, `culled>0` and a repeatable win exists.
+
+## Frame generation measurement
+
+Enable generation per state with `!fg2`, `!fg3` or `!fg4`; without a suffix it stays off. The
+multiplier is capped by the refresh rate and the measured real frame cost, so a state can report
+fewer generated frames than requested.
+
+What the harness logs and writes to JSON:
+
+* `avgFps` - real game frames (world renders) per second;
+* `displayedFps` / `presentedFps` - `avgFps * (1 + generatedFramesPerReal)`, i.e. a count derived
+  from generated presents, **not** a monitor scanout measurement;
+* `generatedFramesPerReal` - average generated presents per real frame;
+* `avgFrameMs`, `minFrameMs`, `p1LowFps`, `p99FrameMs`, `worstFrameMs` - real-frame statistics;
+* the end screenshot `bench-...-end.png` - a real frame, not a generated one.
+
+The status overlay additionally shows `realFps`, the effective multiplier average, the generated
+frames on the last present and the present cost in milliseconds when the Frame generation debug
+overlay is on. Those values are display-only and are not in `bench-results.json`.
+
+What is **not** measured, and therefore not claimed:
+
+* **input-to-photon latency** - there is no click-to-photon probe, and generated frames add a real
+  wait; a latency claim without that measurement would be meaningless;
+* **generation share** - there is no `genShare%` field separating generation cost from the rest of
+  the frame; the profile tree only separates `renderGpu` from `presentGpu`;
+* **intermediate-frame quality** - generated frames are not saved as screenshots, so there is no
+  reference for artifacts inside a generated frame. `!pairs` saves presented frames for flicker
+  inspection, not a per-interpolated-frame quality score. The end screenshot is always a real frame.
+
+Consequently no frame-generation FPS table is published. `!fg*` is an opt-in audit switch; treat a
+state's `displayedFps` as a presentation estimate and compare only states from the same run.
 
 ## Upscaler quality metrics
 

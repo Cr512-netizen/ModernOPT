@@ -51,8 +51,6 @@
   "modernopt.option.fxaa": "FXAA",
   "modernopt.option.overlay": "Оверлей состояния",
   "modernopt.option.fp16.tooltip": "Рендерить изображение до апскейла в 16-битный float-буфер (меньше бандинга, больше пропускной способности).",
-  "modernopt.option.multiDi": "Мульти-draw-indirect",
-  "modernopt.option.multiDi.tooltip": "Пакетировать проходы ModernOPT через multi-draw-indirect. Выключено по умолчанию; только мир и всё окно.",
   "modernopt.option.logFps.tooltip": "Писать статистику FPS в лог раз в секунду.",
   "modernopt.option.enabled.tooltip": "Главный переключатель всех изменений рендера ModernOPT. При выключении игра возвращается к собственному рендеру.",
   "modernopt.option.disable.tooltip": "Полностью выключает ModernOPT: без подмены таргета, без апскейла и без изменений теней до повторного включения.",

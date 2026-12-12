@@ -209,10 +209,6 @@ public final class RenderPipeline {
     /** One-shot MSR2 input diagnostics (Iris depth / motion ids); reset with the line above. */
     private static boolean loggedMsrInputs;
 
-    /** MDI-1 batcher for single-quad fullscreen presents; null until first use. */
-    private static IndirectBatcher indirectBatcher;
-    private static boolean loggedIndirectFallback;
-
     // MSR2 cached settings
     private static boolean cachedMsrEnabled = false;
     private static double cachedMsrVarianceScale = 2.0;
@@ -264,11 +260,13 @@ public final class RenderPipeline {
         if (ModernOptSettings.nativeHand()) {
             return true;
         }
-        // Integration contract: the paired pack draws the hand inside its own
-        // world pipeline (view-locked geometry, hand-space depth, no temporal AA
-        // of its own). Upscaling that with the world smears the hand into
-        // transparency, so with the paired pack MSR2 always redraws it natively
-        // after the reconstruction instead.
+        // Integration contract: a pack that ships `modernopt.paired=true` in its
+        // shaders.properties draws the hand inside its own world pipeline
+        // (view-locked geometry, hand-space depth, no temporal AA of its own).
+        // Upscaling that with the world smears the hand into transparency, so
+        // with the paired pack MSR2 always redraws it natively after the
+        // reconstruction instead. The marker is read from the pack contents,
+        // not from its file name.
         return IrisCompat.isPairedPackActive();
     }
 
@@ -975,8 +973,10 @@ public final class RenderPipeline {
             // The pack's temporal AA already resolves sub-pixel detail. Adding MSR2 jitter on
             // top makes both stages compensate the same offset and costs static sharpness.
             // MSR2 supplies jitter only when the user says the pack has TAA disabled.
-            // Exception: the paired pack ships no TAA of its own, so MSR2 must jitter
-            // even with packTaa left on.
+            // Exception: a pack that declares `modernopt.paired=true` in its
+            // shaders.properties ships no TAA of its own, so MSR2 must jitter
+            // even with packTaa left on. The opt-in travels inside the pack;
+            // the file name is irrelevant.
             jitterX = 0.0F;
             jitterY = 0.0F;
             // The pack owns the jitter, but MSR2 still needs the captured pose to accumulate
@@ -1920,12 +1920,12 @@ public final class RenderPipeline {
                     if (fxaa) {
                         TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                         post.bindWrite(true);
-                        drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                         main.bindWrite(true);
                         ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                     } else {
                         main.bindWrite(true);
-                        drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                        ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                     }
                 } else if (!fxaa && rcasSharpness <= 0.0F) {
                     // No sharpening requested: EASU can write straight into the real main target.
@@ -1933,11 +1933,11 @@ public final class RenderPipeline {
                     // sharpen, so running them with a zero lobe was pure overhead.
                     main.bindWrite(true);
                     if (useLanczos) {
-                        drawLanczosSingle(fsrPrimary, sourceTexture,
+                        ShaderLibrary.drawLanczos(fsrPrimary, sourceTexture,
                                 source.getDepthTextureId(), sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, true);
                     } else {
-                        drawFilterSingle(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
+                        ShaderLibrary.draw(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, 0.0F);
                     }
                 } else {
@@ -1945,23 +1945,23 @@ public final class RenderPipeline {
                     TextureTarget easu = ensureIntermediates(outWidth, outHeight, true);
                     easu.bindWrite(true);
                     if (useLanczos) {
-                        drawLanczosSingle(fsrPrimary, sourceTexture,
+                        ShaderLibrary.drawLanczos(fsrPrimary, sourceTexture,
                                 source.getDepthTextureId(), sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, true);
                     } else {
-                        drawFilterSingle(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
+                        ShaderLibrary.draw(fsrPrimary, sourceTexture, sourceWidth, sourceHeight,
                                 outWidth, outHeight, fsrPrimaryParam, 0.0F);
                     }
 
                     if (fxaa) {
                         TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                         post.bindWrite(true);
-                        drawFilterSingle(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
+                        ShaderLibrary.draw(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
                         main.bindWrite(true);
                         ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                     } else {
                         main.bindWrite(true);
-                        drawFilterSingle(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
+                        ShaderLibrary.draw(library.rcas, easu.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, rcasSharpness, 0.0F);
                     }
                 }
             } else {
@@ -1969,12 +1969,12 @@ public final class RenderPipeline {
                 if (fxaa) {
                     TextureTarget post = ensureIntermediates(outWidth, outHeight, false);
                     post.bindWrite(true);
-                    drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                     main.bindWrite(true);
                     ShaderLibrary.draw(library.fxaa, post.getColorTextureId(), outWidth, outHeight, outWidth, outHeight, 0.0F, 0.0F);
                 } else {
                     main.bindWrite(true);
-                    drawFilterSingle(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
+                    ShaderLibrary.draw(filter, sourceTexture, sourceWidth, sourceHeight, outWidth, outHeight, 0.0F, 0.0F);
                 }
             }
         } finally {
@@ -1999,180 +1999,21 @@ public final class RenderPipeline {
     }
 
     /**
-     * True when single-quad presents may go through the MDI-1 batcher. Gated on the
-     * {@code multiDiEnabled} flag and the driver capability; with the flag off (the default
-     * until HY4) every present below uses the direct path unchanged.
-     */
-    private static boolean useIndirectDraws() {
-        try {
-            return IndirectBatcher.isAvailable();
-        } catch (Throwable throwable) {
-            return false;
-        }
-    }
-
-    private static IndirectBatcher indirectBatcher() {
-        if (indirectBatcher == null) {
-            indirectBatcher = new IndirectBatcher();
-        }
-        return indirectBatcher;
-    }
-
-    private static void logIndirectFallback(Throwable throwable) {
-        if (!loggedIndirectFallback) {
-            loggedIndirectFallback = true;
-            ModernOPT.LOG.debug("[ModernOPT] indirect present failed, using direct draws",
-                    throwable);
-        }
-    }
-
-    /**
-     * Single-quad present mirroring {@code ShaderLibrary.draw}, submitted through the
-     * batcher when available. Uniforms, program and destination framebuffer are identical,
-     * so the pixels (including alpha 1.0 handling in the shaders) are unchanged.
-     */
-    private static void drawFilterSingle(ShaderInstance filter, int source, int sourceWidth,
-            int sourceHeight, int outputWidth, int outputHeight, float param0, float param1) {
-        IndirectBatcher batcher = useIndirectDraws() ? indirectBatcher() : null;
-        if (batcher == null || filter == null || filter.getId() == -1) {
-            ShaderLibrary.draw(filter, source, sourceWidth, sourceHeight,
-                    outputWidth, outputHeight, param0, param1);
-            return;
-        }
-        batcher.beginFrame();
-        try {
-            filter.setSampler("InputSampler", source);
-            setUniform2f(filter, "InputSize", (float) sourceWidth, (float) sourceHeight);
-            setUniform2f(filter, "OutputSize", (float) outputWidth, (float) outputHeight);
-            setUniform4f(filter, "Params", param0, param1, (float) sourceWidth,
-                    (float) sourceHeight);
-            filter.apply();
-            try {
-                batcher.addFullscreenQuad(filter.getId());
-                if (!batcher.flush()) {
-                    throw new IllegalStateException("indirect flush failed");
-                }
-            } finally {
-                filter.clear();
-            }
-            batcher.endFrame();
-        } catch (Throwable throwable) {
-            logIndirectFallback(throwable);
-            try {
-                batcher.endFrame();
-            } catch (Throwable ignored) {
-                // The direct fallback below redraws the same quad; nothing is lost.
-            }
-            ShaderLibrary.draw(filter, source, sourceWidth, sourceHeight,
-                    outputWidth, outputHeight, param0, param1);
-        }
-    }
-
-    /** Single-quad present mirroring {@code ShaderLibrary.drawLanczos}. */
-    private static void drawLanczosSingle(ShaderInstance shader, int source, int depth,
-            int sourceWidth, int sourceHeight, int outputWidth, int outputHeight,
-            float radius, boolean depthValid) {
-        drawLanczosSingle(shader, source, depth, sourceWidth, sourceHeight,
-                outputWidth, outputHeight, radius, depthValid, 0.0F, 0.0F);
-    }
-
-    /** Jittered variant mirroring {@code ShaderLibrary.drawLanczos} (MSR2 prepass). */
-    private static void drawLanczosSingle(ShaderInstance shader, int source, int depth,
-            int sourceWidth, int sourceHeight, int outputWidth, int outputHeight,
-            float radius, boolean depthValid, float jitterU, float jitterV) {
-        IndirectBatcher batcher = useIndirectDraws() ? indirectBatcher() : null;
-        if (batcher == null || shader == null || shader.getId() == -1) {
-            ShaderLibrary.drawLanczos(shader, source, depth, sourceWidth, sourceHeight,
-                    outputWidth, outputHeight, radius, depthValid, jitterU, jitterV);
-            return;
-        }
-        batcher.beginFrame();
-        try {
-            shader.setSampler("InputSampler", source);
-            shader.setSampler("DepthSampler", depth);
-            setUniform2f(shader, "InputSize", (float) sourceWidth, (float) sourceHeight);
-            setUniform4f(shader, "Params", radius, 0.0F, (float) sourceWidth,
-                    (float) sourceHeight);
-            setUniform1f(shader, "DepthValid", depth != 0 && depthValid ? 1.0F : 0.0F);
-            setUniform2f(shader, "Jitter", jitterU, jitterV);
-            shader.apply();
-            try {
-                batcher.addFullscreenQuad(shader.getId());
-                if (!batcher.flush()) {
-                    throw new IllegalStateException("indirect flush failed");
-                }
-            } finally {
-                shader.clear();
-            }
-            batcher.endFrame();
-        } catch (Throwable throwable) {
-            logIndirectFallback(throwable);
-            try {
-                batcher.endFrame();
-            } catch (Throwable ignored) {
-                // The direct fallback below redraws the same quad; nothing is lost.
-            }
-            ShaderLibrary.drawLanczos(shader, source, depth, sourceWidth, sourceHeight,
-                    outputWidth, outputHeight, radius, depthValid, jitterU, jitterV);
-        }
-    }
-
-    /**
      * Single-quad MSR2 spatial present, mirroring the manual uniform setup in
-     * {@link #reconstructMsr2}. The SMAA 3-pass chain and frame generation stay on the
-     * direct path.
+     * {@link #reconstructMsr2}.
      */
     private static void drawMsrSpatialSingle(ShaderInstance msrSpatial, int color,
             int depthTexture, int sourceWidth, int sourceHeight, float sharpness,
             boolean edgeAware, float depthThreshold) {
-        IndirectBatcher batcher = useIndirectDraws() ? indirectBatcher() : null;
-        if (batcher == null || msrSpatial == null || msrSpatial.getId() == -1) {
-            msrSpatial.setSampler("TemporalColor", color);
-            msrSpatial.setSampler("DepthTexture", depthTexture);
-            setUniform2f(msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
-            setUniform1f(msrSpatial, "Sharpness", sharpness);
-            setUniform1f(msrSpatial, "EdgeAwareStrength", edgeAware ? 1.0F : 0.0F);
-            setUniform1f(msrSpatial, "DepthEdgeThreshold", depthThreshold);
-            msrSpatial.apply();
-            drawFullscreenQuad();
-            msrSpatial.clear();
-            return;
-        }
-        batcher.beginFrame();
-        try {
-            msrSpatial.setSampler("TemporalColor", color);
-            msrSpatial.setSampler("DepthTexture", depthTexture);
-            setUniform2f(msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
-            setUniform1f(msrSpatial, "Sharpness", sharpness);
-            setUniform1f(msrSpatial, "EdgeAwareStrength", edgeAware ? 1.0F : 0.0F);
-            setUniform1f(msrSpatial, "DepthEdgeThreshold", depthThreshold);
-            msrSpatial.apply();
-            try {
-                batcher.addFullscreenQuad(msrSpatial.getId());
-                if (!batcher.flush()) {
-                    throw new IllegalStateException("indirect flush failed");
-                }
-            } finally {
-                msrSpatial.clear();
-            }
-            batcher.endFrame();
-        } catch (Throwable throwable) {
-            logIndirectFallback(throwable);
-            try {
-                batcher.endFrame();
-            } catch (Throwable ignored) {
-                // The direct fallback below redraws the same quad; nothing is lost.
-            }
-            msrSpatial.setSampler("TemporalColor", color);
-            msrSpatial.setSampler("DepthTexture", depthTexture);
-            setUniform2f(msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
-            setUniform1f(msrSpatial, "Sharpness", sharpness);
-            setUniform1f(msrSpatial, "EdgeAwareStrength", edgeAware ? 1.0F : 0.0F);
-            setUniform1f(msrSpatial, "DepthEdgeThreshold", depthThreshold);
-            msrSpatial.apply();
-            drawFullscreenQuad();
-            msrSpatial.clear();
-        }
+        msrSpatial.setSampler("TemporalColor", color);
+        msrSpatial.setSampler("DepthTexture", depthTexture);
+        setUniform2f(msrSpatial, "InputSize", (float) sourceWidth, (float) sourceHeight);
+        setUniform1f(msrSpatial, "Sharpness", sharpness);
+        setUniform1f(msrSpatial, "EdgeAwareStrength", edgeAware ? 1.0F : 0.0F);
+        setUniform1f(msrSpatial, "DepthEdgeThreshold", depthThreshold);
+        msrSpatial.apply();
+        drawFullscreenQuad();
+        msrSpatial.clear();
     }
 
     private static TextureTarget ensureIntermediates(int width, int height, boolean easuStage) {
@@ -4463,11 +4304,11 @@ public final class RenderPipeline {
                     // measured 95 %: sharpness ratio ~0.95 vs ~0.72 before.
                     if (ModernOptSettings.msr2Lanczos() && library.hasLanczos()) {
                         float radius = ModernOptSettings.msr2Lanczos3() ? 3.0F : 2.0F;
-                        drawLanczosSingle(library.lanczos, sourceTexture,
+                        ShaderLibrary.drawLanczos(library.lanczos, sourceTexture,
                                 source.getDepthTextureId(), sourceWidth, sourceHeight,
                                 outWidth, outHeight, radius, true);
                     } else {
-                        drawFilterSingle(library.bilinear, sourceTexture, sourceWidth, sourceHeight,
+                        ShaderLibrary.draw(library.bilinear, sourceTexture, sourceWidth, sourceHeight,
                                 outWidth, outHeight, 0.0F, 0.0F);
                     }
                 }
@@ -4508,7 +4349,7 @@ public final class RenderPipeline {
                     // frame at its unjittered positions: shift the source sampling by the jitter
                     // offset, exactly like the Lanczos kernel does inside the compute pass.
                     setUniform2f(library.easu, "Jitter", jitterX, jitterY);
-                    drawFilterSingle(library.easu, sourceTexture, sourceWidth, sourceHeight,
+                    ShaderLibrary.draw(library.easu, sourceTexture, sourceWidth, sourceHeight,
                             outWidth, outHeight, 0.0F, 0.0F);
                 } finally {
                     ShaderLibrary.endPassState();
@@ -4586,11 +4427,11 @@ public final class RenderPipeline {
                 int outW = outWidth;
                 int outH = outHeight;
                 if (cachedMsrSharpness > 0) {
-                    drawFilterSingle(library.rcas, temporalColor, outW, outH, outW, outH,
+                    ShaderLibrary.draw(library.rcas, temporalColor, outW, outH, outW, outH,
                             cachedMsrSharpness / 100.0F,
                             Boolean.getBoolean("modernopt.bench.rcasLuma") ? 1.0F : 0.0F);
                 } else {
-                    drawFilterSingle(library.bilinear, temporalColor, outW, outH, outW, outH,
+                    ShaderLibrary.draw(library.bilinear, temporalColor, outW, outH, outW, outH,
                             0.0F, 0.0F);
                 }
             } else {
