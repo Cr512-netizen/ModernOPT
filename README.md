@@ -69,15 +69,32 @@ Shader packs and the optional video-settings integration are supported but not r
 
 ## Latest release
 
-**0.10.0** - five measured presets, all whole-window: Ultra Quality MSR2-85 (140 FPS /
-0.878, +85% over native), Quality MSR2-75 (156 / 0.866), Balanced MSR2-67 (179 / 0.853),
-Performance MSR2-50 with shadows /4 (206 / 0.810), Ultra Performance Bilinear-42 with shadows
-/4 and particles 32 (238 / 0.776). Found and documented: world-only MSR2 carries a 36-56%
-terrain-stage tax at 67-75% (Iris sizes its chain from the real window), so native HUD stays
-a manual toggle, not a preset. Single-state benchmark methodology throughout.
+**0.10.1** - a patch release on top of the 0.10.0 presets (Ultra Quality MSR2-85 140 FPS /
+0.878, Quality MSR2-75 156 / 0.866, Balanced MSR2-67 179 / 0.853, Performance MSR2-50 206 /
+0.810, Ultra Performance Bilinear-42 238 / 0.776, all whole-window, single-state methodology).
+No new FPS or SSIM measurements were taken for this release; nothing below is a benchmark
+claim.
+
+- **MDI removed.** The multi-draw-indirect batcher never actually batched anything and cost
+  more than the direct path, so it is gone.
+- **Paired-pack contract lives inside the pack.** A first-party pack declares itself with
+  `modernopt.paired=true` in its own `shaders.properties`; the `mo-shaders` file-name check is
+  removed, so renaming a pack can no longer change detection. Fails closed when unreadable.
+- **Transparent hand fixed with the paired pack.** The paired pack draws the hand in its own
+  world pipeline, so ModernOPT redraws it natively after reconstruction instead of upscaling it
+  into smear (manual Native hand toggle cannot override this).
+- **Proof scenes** for the benchmark harness: `!dawn`/`!dusk`/`!morn`/`!night` sun angles,
+  `!pond`/`!dive` water, `!glass` coloured shadows, `!torch` night blocklight, `!rain` wet
+  surfaces, `!still` small-object still life with snow/sand pads, `!drain` cleanup - all silent
+  (no chat spam) so a scene does not perturb the run.
+- **DOCS** now covers HiZ terrain culling, the world-only path, the paired pack and the proof
+  scenes; **SMAA** credited in `THIRD-PARTY-NOTICES.txt`.
+
+HiZ culling and frame generation remain default off, and no HiZ or frame-generation FPS
+number is published.
 
 All **0.x releases are GitHub pre-releases**. 1.0 will be the first stable release. See the
-[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.10.0).
+[release page](https://github.com/Cr512-netizen/ModernOPT/releases/tag/v0.10.1).
 
 ## License
 
